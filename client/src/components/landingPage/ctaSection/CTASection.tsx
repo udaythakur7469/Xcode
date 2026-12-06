@@ -1,19 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { Button } from "@/components/ui/button";
-import { useUserStore } from "@/features/userStore";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import RevealOnScroll from "../helperComponents/RevealOnScroll";
 
 const CTASection: React.FC = () => {
-  const { checkAuth } = useUserStore();
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const { openSignup } = useAuthDialog();
 
   const handleClick = () => {
-    setIsSignupOpen(true);
+    openSignup();
   };
 
   return (
@@ -50,26 +46,6 @@ const CTASection: React.FC = () => {
           </Button>
         </RevealOnScroll>
       </div>
-
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => setIsLoginOpen(false)}
-        onSuccessfulAuth={checkAuth}
-      />
     </section>
   );
 };
