@@ -1,27 +1,30 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { motion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useUserStore } from "@/features/userStore";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import CodeEditorMock from "./CodeEditorMock";
 
-const HERO_TAGS = ["arrays", "dynamic programming", "graphs", "Practice interviews"];
+const HERO_TAGS = [
+  "arrays",
+  "dynamic programming",
+  "graphs",
+  "Practice interviews",
+];
 
 const HeroSection: React.FC = () => {
   const router = useRouter();
-  const { isUserAuthenticated, checkAuth } = useUserStore();
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isLoginOpenFromSignup, setIsLoginOpenFromSignup] = useState(false);
+  const { isUserAuthenticated } = useUserStore();
+  const { openSignup } = useAuthDialog();
 
   const handleStartSolving = () => {
     if (isUserAuthenticated) {
       router.push("/problems");
     } else {
-      setIsSignupOpen(true);
+      openSignup();
     }
   };
 
@@ -111,27 +114,6 @@ const HeroSection: React.FC = () => {
 
         <CodeEditorMock />
       </div>
-
-      {/* Signup dialog reused from the real auth flow — same one Navbar uses */}
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpenFromSignup(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <LoginDialog
-        isOpen={isLoginOpenFromSignup}
-        onClose={() => setIsLoginOpenFromSignup(false)}
-        openSignup={() => {
-          setIsLoginOpenFromSignup(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => setIsLoginOpenFromSignup(false)}
-        onSuccessfulAuth={checkAuth}
-      />
     </section>
   );
 };
