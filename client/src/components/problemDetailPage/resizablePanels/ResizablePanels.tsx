@@ -20,10 +20,8 @@ import AIAnalysisPanel from "../questionResults/aiAnalysisPanel/AIAnalysisPanel"
 import { motion } from "framer-motion";
 import { useUserStore } from "@/features/userStore";
 import { useCalendarStore } from "@/features/calenderStore";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
 import { LogIn, UserPlus } from "lucide-react";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 
 type ResizablePanelsProps = {
   resetLayoutTrigger?: number;
@@ -60,11 +58,11 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
   // rather than one telling the other what to do.
   const { isUserAuthenticated, checkAuth } = useUserStore();
   const { checkIfProblemInRevisionQueue } = useCalendarStore();
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
+  const { openLogin, openSignup } = useAuthDialog();
 
-  // Called after a successful login or signup from the overlay's dialogs.
+  // Passed as onSuccess to openLogin/openSignup, so it runs after a
+  // successful login or signup from the overlay's buttons (it replaces the
+  // default checkAuth(), which is why it calls checkAuth itself).
   // checkAuth() refreshing isUserAuthenticated to true is what actually
   // removes the overlay (it's a plain `{!isUserAuthenticated && ...}`
   // condition below, not a separate dismiss flag) - everything else here
@@ -869,7 +867,9 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
                   <div className="mt-1 flex items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setIsLoginOpen(true)}
+                      onClick={() =>
+                        openLogin({ onSuccess: refetchAuthDependentData })
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium text-white transition-colors"
                       style={{ background: "#818CF8" }}
                       onMouseEnter={(e) => {
@@ -884,7 +884,9 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIsSignupOpen(true)}
+                      onClick={() =>
+                        openSignup({ onSuccess: refetchAuthDependentData })
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg border border-border/10 bg-secondary px-3.5 py-1.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary/70"
                     >
                       <UserPlus size={13} strokeWidth={2.3} />
@@ -894,37 +896,6 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
                 </div>
               </div>
             )}
-
-            <LoginDialog
-              isOpen={isLoginOpen}
-              onClose={() => setIsLoginOpen(false)}
-              openSignup={() => {
-                setIsLoginOpen(false);
-                setIsSignupOpen(true);
-              }}
-              openForgotPassword={() => {
-                setIsLoginOpen(false);
-                setIsForgotPasswordOpen(true);
-              }}
-              onSuccessfulAuth={refetchAuthDependentData}
-            />
-            <SignupDialog
-              isOpen={isSignupOpen}
-              onClose={() => setIsSignupOpen(false)}
-              openLogin={() => {
-                setIsSignupOpen(false);
-                setIsLoginOpen(true);
-              }}
-              onSuccessfulAuth={refetchAuthDependentData}
-            />
-            <ForgotPasswordDialog
-              isOpen={isForgotPasswordOpen}
-              onClose={() => setIsForgotPasswordOpen(false)}
-              openLogin={() => {
-                setIsForgotPasswordOpen(false);
-                setIsLoginOpen(true);
-              }}
-            />
           </div>
         </ResizablePanel>
       </ResizablePanelGroup>
