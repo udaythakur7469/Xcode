@@ -13,10 +13,8 @@ import {
 import { ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
 import { useUserStore } from "@/features/userStore";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import { useProblemNavStore } from "@/features/problemNavStore";
 import ProblemListToolbar from "./problemList/ProblemListToolbar";
 import ProblemListBody from "./problemList/ProblemListBody";
@@ -118,7 +116,10 @@ const ProblemListPanel: React.FC<ProblemListPanelProps> = ({
   useMotionValueEvent(width, "change", (latest) => {
     const next = getLayoutForWidth(latest);
     setLayout((previous) => (previous === next ? previous : next));
-    handleRef.current?.setAttribute("aria-valuenow", String(Math.round(latest)));
+    handleRef.current?.setAttribute(
+      "aria-valuenow",
+      String(Math.round(latest)),
+    );
   });
 
   const animateWidthTo = useCallback(
@@ -252,7 +253,8 @@ const ProblemListPanel: React.FC<ProblemListPanelProps> = ({
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     hasManualWidthRef.current = true;
-    const delta = e.key === "ArrowRight" ? KEYBOARD_RESIZE_STEP : -KEYBOARD_RESIZE_STEP;
+    const delta =
+      e.key === "ArrowRight" ? KEYBOARD_RESIZE_STEP : -KEYBOARD_RESIZE_STEP;
     width.set(clampWidth(width.get() + delta));
   };
 
@@ -378,15 +380,11 @@ const ProblemListPanel: React.FC<ProblemListPanelProps> = ({
 };
 
 const ProblemSidebar: React.FC<ProblemSidebarProps> = ({ onClose, isOpen }) => {
-  const checkAuth = useUserStore((s) => s.checkAuth);
-
-  // The login flow is hosted here (not in the navbar) so the locked Status
-  // filter and "Log in to track progress" can open it right from the panel.
-  // It mirrors the navbar's own Login / Signup / Forgot password wiring.
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
-  const isAuthDialogOpen = isLoginOpen || isSignupOpen || isForgotPasswordOpen;
+  // The locked Status filter and "Log in to track progress" open the login
+  // dialog right from the panel. The dialogs themselves are rendered once by
+  // AuthDialogHost; isAuthDialogOpen is what keeps the panel from treating a
+  // click inside one of them as a click outside the panel.
+  const { openLogin, isAuthDialogOpen } = useAuthDialog();
 
   return (
     <>
@@ -407,42 +405,11 @@ const ProblemSidebar: React.FC<ProblemSidebarProps> = ({ onClose, isOpen }) => {
           <ProblemListPanel
             key="problem-list-panel"
             onClose={onClose}
-            onRequestLogin={() => setIsLoginOpen(true)}
+            onRequestLogin={() => openLogin()}
             isAuthDialogOpen={isAuthDialogOpen}
           />
         )}
       </AnimatePresence>
-
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
     </>
   );
 };
