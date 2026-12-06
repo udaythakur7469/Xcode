@@ -7,6 +7,7 @@ import { CommentPanelProvider } from "@/context/commentPanelContext";
 import { SocketProvider } from "@/context/socketContext";
 import { AiAnalysisPanelProvider } from "@/context/aiAnalysisPanelContext";
 import AuthProvider from "@/components/providers/AuthProvider";
+import AuthDialogProvider from "@/components/providers/AuthDialogProvider";
 
 export const metadata: Metadata = {
   title: "Xcode",
@@ -41,6 +42,7 @@ export default function RootLayout({
                   {children}
                   <Toaster />
                   <ClientFABWrapper />
+                  <AuthDialogProvider />
                 </AiAnalysisPanelProvider>
               </CommentPanelProvider>
             </SocketProvider>
