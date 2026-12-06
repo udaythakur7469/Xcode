@@ -21,15 +21,24 @@ import { useAuthStore } from "@/features/authStore";
 import { PropagateLoader } from "react-spinners";
 import { useRouter } from "next/navigation";
 import PasswordStrengthMeter from "../passwordStrength/PasswordStrengthMeter";
-import { Eye, EyeOff } from "lucide-react";
-import { motion } from "framer-motion";
+import { Eye, EyeOff, Check } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
 import { OAuthButtons } from "@/components/auth/helperComponents/OAuthButtons";
 import { MagicLinkButton } from "@/components/auth/helperComponents/MagicLinkButton";
+import {
+  useAuthDraftDefaults,
+  useAuthDraftFormSync,
+} from "@/hooks/useAuthDraft";
 
 // Spring config — same as the prototype
 const SWAP_SPRING = { type: "spring", stiffness: 300, damping: 28 } as const;
 
 const SUCCESS_MESSAGE_MS = 3000;
+const COUNTDOWN_START_SECONDS = 3;
+
+// The fields of this form that are kept across a reload. The password is
+// never saved anywhere.
+const SIGNUP_DRAFT_FIELDS = ["name", "email"] as const;
 
 interface SignupFormProps {
   onSuccess?: () => void;
@@ -47,10 +56,18 @@ export const SignupForm = ({
   openLogin,
   onBusyChange,
 }: SignupFormProps) => {
+  const draft = useAuthDraftDefaults("signup");
+
   const form = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
-    defaultValues: { name: "", email: "", password: "" },
+    defaultValues: {
+      name: draft.name ?? "",
+      email: draft.email ?? "",
+      password: "",
+    },
   });
+
+  useAuthDraftFormSync(form, "signup", SIGNUP_DRAFT_FIELDS);
 
   const passwordValue = form.watch("password");
   const { signUp, isLoading, error } = useAuthStore();
@@ -72,17 +89,24 @@ export const SignupForm = ({
 
   const [showPassword, setShowPassword] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_START_SECONDS);
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
 
   useEffect(() => {
     onBusyChange?.(isLoading || isSuccess);
   }, [isLoading, isSuccess, onBusyChange]);
 
-  // Guards against calling onSuccessfulAuth/onSuccess/router.refresh if
-  // this component happens to unmount before the success timeout fires.
+  // Guards against calling onSuccessfulAuth/onSuccess/router.refresh, or
+  // leaving the countdown ticking, if this component happens to unmount
+  // before the success timeout fires.
   useEffect(() => {
     return () => {
       if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+      if (countdownIntervalRef.current)
+        clearInterval(countdownIntervalRef.current);
     };
   }, []);
 
@@ -90,11 +114,19 @@ export const SignupForm = ({
     try {
       await signUp(signUpData.name, signUpData.email, signUpData.password);
 
-      // Show "Signup successful" in the button for a moment before actually
-      // closing anything - onBusyChange(true) above keeps the dialog
-      // non-dismissible for this window.
+      // Show "Signup successful · Redirecting in 3…2…1" in the button
+      // before actually closing anything - onBusyChange(true) above keeps
+      // the dialog non-dismissible for this window.
       setIsSuccess(true);
+      setSecondsLeft(COUNTDOWN_START_SECONDS);
+
+      countdownIntervalRef.current = setInterval(() => {
+        setSecondsLeft((s) => Math.max(s - 1, 1));
+      }, 1000);
+
       successTimeoutRef.current = setTimeout(() => {
+        if (countdownIntervalRef.current)
+          clearInterval(countdownIntervalRef.current);
         onSuccessfulAuth?.();
         onSuccess?.();
         router.refresh();
@@ -204,7 +236,7 @@ export const SignupForm = ({
                   </span>
                 </div>
               </div>
-              <MagicLinkButton />
+              <MagicLinkButton draftScope="signup" />
             </div>
 
             {/* Panel B — Password strength meter (visible on password focus) */}
@@ -218,19 +250,60 @@ export const SignupForm = ({
         <Button
           type="submit"
           disabled={isBusy}
-          className="w-full flex items-center justify-center"
+          className="w-full flex items-center justify-center overflow-hidden"
         >
-          {isLoading ? (
-            <PropagateLoader
-              style={{ display: "flex", alignItems: "center", height: "100%" }}
-            />
-          ) : isSuccess ? (
-            "Signup successful"
-          ) : error ? (
-            error
-          ) : (
-            "Sign Up"
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {isLoading ? (
+              <motion.span
+                key="loading"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+                className="flex items-center"
+              >
+                <PropagateLoader
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    height: "100%",
+                  }}
+                />
+              </motion.span>
+            ) : isSuccess ? (
+              <motion.span
+                key="success"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
+                className="flex items-center gap-2 text-white"
+              >
+                <Check className="h-4 w-4 shrink-0" />
+                Signup successful · Redirecting in {secondsLeft}...
+              </motion.span>
+            ) : error ? (
+              <motion.span
+                key="error"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                {error}
+              </motion.span>
+            ) : (
+              <motion.span
+                key="default"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                Sign Up
+              </motion.span>
+            )}
+          </AnimatePresence>
         </Button>
 
         {/* Switch to login */}
