@@ -26,8 +26,9 @@ export const ForgotPasswordDialog: React.FC<ForgotPasswordDialogProps> = ({
     }
   }, [isOpen, clearError, clearMessage]);
 
+  // "Back to login" - openLogin() replaces this dialog in one step, so there's
+  // no separate close first (that would forget what was typed).
   const handleSuccess = () => {
-    onClose();
     openLogin();
   };
 
