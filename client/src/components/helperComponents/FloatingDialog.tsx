@@ -611,7 +611,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      // A dialog stacked on top of this one (the auth dialogs open over the
+      // shared chat) handles Esc first - Radix listens on the document in the
+      // capture phase and marks the event as handled - so Esc should only
+      // close the dialog on top, not this one underneath it as well.
+      if (e.key === "Escape" && !e.defaultPrevented) {
         onOpenChange(false);
       }
     };
