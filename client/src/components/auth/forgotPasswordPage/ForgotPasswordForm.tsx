@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/features/authStore";
 import { PropagateLoader } from "react-spinners";
+import { useAuthDraftState } from "@/hooks/useAuthDraft";
 
 interface ForgotPasswordFormProps {
   onSuccess: () => void;
@@ -13,7 +13,8 @@ interface ForgotPasswordFormProps {
 export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
   onSuccess,
 }) => {
-  const [email, setEmail] = useState("");
+  // Kept in sessionStorage as it's typed so it survives a reload of the dialog.
+  const [email, setEmail] = useAuthDraftState("forgot-password", "email");
   const { forgotPassword, isLoading, error, message } = useAuthStore();
 
   const handleSubmit = async (e: React.FormEvent) => {
