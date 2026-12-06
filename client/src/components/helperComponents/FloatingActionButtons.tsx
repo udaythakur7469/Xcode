@@ -7,11 +7,9 @@ import { useFABSystem } from "@/hooks/useFABSystem";
 import FloatingDialog from "./FloatingDialog";
 import CommandBarDialogTitle from "./commandBarDialog/title/CommandBarDialogTitle";
 import CommandBarDialogContent from "./commandBarDialog/content/CommandBarDialogContent";
-import { SignupDialog } from "../auth/signupPage/SignupDialog";
-import { LoginDialog } from "../auth/loginPage/LoginDialog";
 import { useUserStore } from "@/features/userStore";
-import LogoutDialog from "../landingPage/helperComponents/LogoutDialog";
-import { Dialog } from "../ui/dialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
+import { AUTH_OVER_SHARED_CHAT_ENABLED } from "@/lib/authDialog/authDialogConfig";
 import ChatTitle from "./aiChatDialog/title/ChatTitle";
 import {
   ChatContainerSidebar,
@@ -20,7 +18,6 @@ import {
 import SearchOverlays from "./aiChatDialog/search/SearchOverlays";
 import { useChatSearchShortcuts } from "./aiChatDialog/search/shared/useKeyboardShortcuts";
 import { useChatStore } from "@/features/chatStore";
-import { ForgotPasswordDialog } from "../auth/forgotPasswordPage/ForgotPasswordDialog";
 import { useSearchParams } from "next/navigation";
 
 const PENDING_SHARE_KEY = "pendingShareId";
@@ -49,45 +46,42 @@ const FloatingActionButtons = () => {
   const shareIdFromUrl = searchParams.get("sharedChat");
   const isSharedMode = !!shareIdFromUrl;
 
-  const [commandBarSearchQuery, setCommandBarSearchQuery] =
-    useState("");
-  const [isLoginOpen, setIsLoginOpen] = useState<boolean>(false);
-  const [isSignupOpen, setIsSignupOpen] = useState<boolean>(false);
-  const [isLogoutOpen, setIsLogoutOpen] = useState<boolean>(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] =
-    useState<boolean>(false);
+  const [commandBarSearchQuery, setCommandBarSearchQuery] = useState("");
 
-    const { checkAuth, isUserAuthenticated } = useUserStore();
-    const searchPanelOpen = useChatStore((s) => s.activePanel !== null);
+  // The login / signup / forgot-password / logout dialogs are rendered once
+  // for the whole app by AuthDialogHost - this just asks it to open them.
+  const { openLogin, openSignup, openLogout } = useAuthDialog();
+  const { isUserAuthenticated } = useUserStore();
+  const searchPanelOpen = useChatStore((s) => s.activePanel !== null);
   // Alt+F / Alt+G / Alt+A / Alt+C — only while the AI chat dialog is open.
   useChatSearchShortcuts(aiChatDialogOpen);
-    const closeSearchPanel = useChatStore((s) => s.closeSearchPanel);
+  const closeSearchPanel = useChatStore((s) => s.closeSearchPanel);
 
-    // Closing the AI chat dialog itself must also close any open search
-    // panel immediately and deterministically — not rely on the unrelated
-    // resetStore() cleanup effect in ChatContainer, which only runs on a
-    // 300ms delay and exists for a different reason (clearing chat state on
-    // close). The search panel's own "back to chat" button only calls
-    // closeSearchPanel() — it must NOT close the dialog itself, just return
-    // to the chat under it.
-    // The dialog is also opened/closed by paths that bypass the handler below
-    // (FAB click, keyboard toggle in useFABSystem), so enforce the rule on the
-    // open state itself: every time the dialog opens OR closes, no search
-    // panel may be showing — the chat is always what you land on.
-    useEffect(() => {
-      closeSearchPanel();
-    }, [aiChatDialogOpen, closeSearchPanel]);
+  // Closing the AI chat dialog itself must also close any open search
+  // panel immediately and deterministically — not rely on the unrelated
+  // resetStore() cleanup effect in ChatContainer, which only runs on a
+  // 300ms delay and exists for a different reason (clearing chat state on
+  // close). The search panel's own "back to chat" button only calls
+  // closeSearchPanel() — it must NOT close the dialog itself, just return
+  // to the chat under it.
+  // The dialog is also opened/closed by paths that bypass the handler below
+  // (FAB click, keyboard toggle in useFABSystem), so enforce the rule on the
+  // open state itself: every time the dialog opens OR closes, no search
+  // panel may be showing — the chat is always what you land on.
+  useEffect(() => {
+    closeSearchPanel();
+  }, [aiChatDialogOpen, closeSearchPanel]);
 
-    const handleAiChatDialogOpenChange = (open: boolean) => {
-      if (!open) closeSearchPanel();
-      setAiChatDialogOpen(open);
-    };
+  const handleAiChatDialogOpenChange = (open: boolean) => {
+    if (!open) closeSearchPanel();
+    setAiChatDialogOpen(open);
+  };
 
-    useEffect(() => {
-      if (shareIdFromUrl && !aiChatDialogOpen) {
-        setAiChatDialogOpen(true);
-      }
-    }, [shareIdFromUrl]);
+  useEffect(() => {
+    if (shareIdFromUrl && !aiChatDialogOpen) {
+      setAiChatDialogOpen(true);
+    }
+  }, [shareIdFromUrl]);
 
   useEffect(() => {
     if (!isUserAuthenticated) return;
@@ -104,9 +98,7 @@ const FloatingActionButtons = () => {
     }
   }, [commandBarDialogOpen]);
 
-  const handleCommandBarSearch = (
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) => {
+  const handleCommandBarSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     const query = e.target.value;
     setCommandBarSearchQuery(query);
   };
@@ -115,24 +107,33 @@ const FloatingActionButtons = () => {
     setCommandBarSearchQuery("");
   };
 
-    const openLoginForSharedChat = (currentShareId: string) => {
-      sessionStorage.setItem(PENDING_SHARE_KEY, currentShareId);
-      closeSearchPanel();
+  // "Sign in to continue this chat" in a shared chat. The pending id is
+  // still saved (an OAuth / magic-link sign-in leaves the page, and it's
+  // what reopens the chat afterwards). Unlike the guest buttons below, the
+  // chat is left open and the dialog opens ON TOP of it - so a reload with
+  // both ?sharedChat= and ?auth=login in the URL brings both back. See
+  // AUTH_OVER_SHARED_CHAT_ENABLED for the one-line switch back to closing
+  // the chat first.
+  const openLoginForSharedChat = (currentShareId: string) => {
+    sessionStorage.setItem(PENDING_SHARE_KEY, currentShareId);
+    closeSearchPanel();
+    if (!AUTH_OVER_SHARED_CHAT_ENABLED) {
       setAiChatDialogOpen(false);
-      setIsLoginOpen(true);
-    };
+    }
+    openLogin();
+  };
 
-    const openLoginDialogForGuestUsers = () => {
-      closeSearchPanel();
-      setAiChatDialogOpen(false);
-      setIsLoginOpen(true);
-    };
+  const openLoginDialogForGuestUsers = () => {
+    closeSearchPanel();
+    setAiChatDialogOpen(false);
+    openLogin();
+  };
 
-    const openSignupDialogForGuestUsers = () => {
-      closeSearchPanel();
-      setAiChatDialogOpen(false);
-      setIsSignupOpen(true);
-    };
+  const openSignupDialogForGuestUsers = () => {
+    closeSearchPanel();
+    setAiChatDialogOpen(false);
+    openSignup();
+  };
 
   if (!isMounted) {
     return null;
@@ -215,53 +216,13 @@ const FloatingActionButtons = () => {
       >
         <CommandBarDialogContent
           onClose={() => setCommandBarDialogOpen(false)}
-          onOpenLogin={() => setIsLoginOpen(true)}
-          onOpenSignup={() => setIsSignupOpen(true)}
-          onOpenLogout={() => setIsLogoutOpen(true)}
+          onOpenLogin={() => openLogin()}
+          onOpenSignup={() => openSignup()}
+          onOpenLogout={() => openLogout()}
           onOpenAIChat={() => setAiChatDialogOpen(true)}
           searchQuery={commandBarSearchQuery}
         />
       </FloatingDialog>
-
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
-
-      <Dialog open={isLogoutOpen} onOpenChange={setIsLogoutOpen}>
-        <LogoutDialog
-          onClose={() => setIsLogoutOpen(false)}
-          onLoggedOut={() => setCommandBarDialogOpen(false)}
-        />
-      </Dialog>
     </>
   );
 };
