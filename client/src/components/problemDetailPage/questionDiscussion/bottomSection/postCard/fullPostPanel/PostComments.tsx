@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   HoverCard,
   HoverCardContent,
@@ -7,8 +7,7 @@ import {
 import { ArrowLeft, Expand, Maximize, Minimize, Shrink } from "lucide-react";
 import { useCommentPanel } from "@/context/commentPanelContext";
 import { useUserStore } from "@/features/userStore";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import CommentSystem from "./commentSystem/CommentSystem";
 
 type PostCommentsProps = {
@@ -24,11 +23,10 @@ const PostComments: React.FC<PostCommentsProps> = ({
   isFullscreen,
   onToggleFullscreen,
 }) => {
-  const { userData, checkAuth } = useUserStore();
+  const { userData } = useUserStore();
   const { setIsOpen, postId } = useCommentPanel();
 
-  const [isLoginOpen, setIsLoginOpen] = useState<boolean>(false);
-  const [isSignupOpen, setIsSignupOpen] = useState<boolean>(false);
+  const { openLogin } = useAuthDialog();
 
   const userId = userData?.id;
   return (
@@ -112,33 +110,9 @@ const PostComments: React.FC<PostCommentsProps> = ({
         <CommentSystem
           postId={postId}
           currentUserId={userId ?? null}
-          onOpenLogin={() => setIsLoginOpen(true)}
+          onOpenLogin={() => openLogin()}
         />
       </div>
-      {/* ── Auth dialogs — owned here, opened from anywhere in the tree ── */}
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          /* Close login dialog; no separate forgot-password dialog implemented here. */
-          setIsLoginOpen(false);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
     </div>
   );
 };
