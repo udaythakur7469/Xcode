@@ -22,10 +22,8 @@ import {
 } from "@/components/ui/logout-dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import AccountDropDown from "@/components/landingPage/helperComponents/AccountDropDown";
-import LogoutDialog from "@/components/landingPage/helperComponents/LogoutDialog";
 import { useUserStore } from "@/features/userStore";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import Timer, { TimerRef } from "./Timer";
 import LayoutDropdown from "./LayoutDropdown";
 import {
@@ -38,7 +36,6 @@ import { useSubmissionStore } from "@/features/submissionStore";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import ShortcutDialog from "./shortcuts/ShortcutDialog";
 import NotesButton from "./stickyNotesSystem/StickyNotesButton";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
 import { useProblemStore } from "@/features/problemStore";
 import {
   getProblemDetailUrl,
@@ -77,22 +74,14 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
     isLoading: isAdjacentLoading,
   } = useAdjacentProblems(problemTitle);
 
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
   const [isShortcutDialogOpen, setIsShortcutDialogOpen] = useState(false);
-  // Controlled so logging out can close this alongside the LogoutDialog
-  // instead of leaving it open underneath - see AccountDropDown's
-  // onOpenLogout prop.
-  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-  // Rendered unconditionally below (outside the isUserAuthenticated
-  // branch), independent of the dropdown's own open state - see
-  // AccountDropDown.tsx for why LogoutDialog moved out of there.
-  const [isLogoutOpen, setIsLogoutOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] =
-    useState<boolean>(false);
   const timerRef = useRef<TimerRef>(null);
 
-  const { checkAuth, userData, isUserAuthenticated } = useUserStore();
+  // The login / signup / forgot-password / logout dialogs are rendered once
+  // for the whole app by AuthDialogHost - this just asks it to open them.
+  const { openLogin, openLogout } = useAuthDialog();
+
+  const { userData, isUserAuthenticated } = useUserStore();
   const { runCode, isRunningCode, submitCode, isSubmittingCode } =
     useSubmissionStore();
   const { refreshProblemLikesAndDislikes } = useProblemStore();
@@ -310,7 +299,9 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
                     <ChevronLeft className="h-4 w-4" />
                   </button>
                 </HoverCardTrigger>
-                <HoverCardContent className="p-1 px-2">{prevHint}</HoverCardContent>
+                <HoverCardContent className="p-1 px-2">
+                  {prevHint}
+                </HoverCardContent>
               </HoverCard>
               <HoverCard openDelay={200}>
                 <HoverCardTrigger asChild>
@@ -328,7 +319,9 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
                     <ChevronRight className="h-4 w-4" />
                   </button>
                 </HoverCardTrigger>
-                <HoverCardContent className="p-1 px-2">{nextHint}</HoverCardContent>
+                <HoverCardContent className="p-1 px-2">
+                  {nextHint}
+                </HoverCardContent>
               </HoverCard>
             </div>
           </MenubarMenu>
@@ -449,7 +442,7 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
               </Dialog>
               <MenubarMenu>
                 {isUserAuthenticated ? (
-                  <DropdownMenu open={isAccountMenuOpen} onOpenChange={setIsAccountMenuOpen}>
+                  <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <div className="cursor-pointer">
                         <Avatar className="h-8 w-8">
@@ -458,12 +451,12 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
                         </Avatar>
                       </div>
                     </DropdownMenuTrigger>
-                    <AccountDropDown onOpenLogout={() => setIsLogoutOpen(true)} />
+                    <AccountDropDown onOpenLogout={() => openLogout()} />
                   </DropdownMenu>
                 ) : (
                   <MenubarTrigger
                     className="h-8 text-base flex justify-center items-center rounded-md bg-secondary px-2"
-                    onClick={() => setIsLoginOpen(true)}
+                    onClick={() => openLogin()}
                   >
                     Login
                   </MenubarTrigger>
@@ -473,49 +466,6 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
           </MenubarMenu>
         </div>
       </Menubar>
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      {/* Signup Dialog */}
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
-
-      {/* Logout dialog — rendered unconditionally, independent of
-          isUserAuthenticated, so clearUser() flipping that flag on
-          successful logout can never unmount this mid-flow. */}
-      <Dialog open={isLogoutOpen} onOpenChange={setIsLogoutOpen}>
-        <LogoutDialog
-          onClose={() => setIsLogoutOpen(false)}
-          onLoggedOut={() => setIsAccountMenuOpen(false)}
-        />
-      </Dialog>
     </>
   );
 };
