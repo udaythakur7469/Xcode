@@ -19,9 +19,7 @@ import { useSubmissionStore } from "@/features/submissionStore";
 import CodeDialog from "../dialogBoxes/CodeDialog";
 import { UserSubmissionsTableSkeleton } from "./SubmissionTableSkeleton";
 import { useUserStore } from "@/features/userStore";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 
 const UserSubmissionsTable: React.FC<{ problemTitle?: string }> = ({
   problemTitle,
@@ -33,10 +31,8 @@ const UserSubmissionsTable: React.FC<{ problemTitle?: string }> = ({
     submissionPagination,
     getUserSubmissions,
   } = useSubmissionStore();
-  const { isUserAuthenticated, checkAuth } = useUserStore();
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
+  const { isUserAuthenticated } = useUserStore();
+  const { openLogin, openSignup } = useAuthDialog();
 
   // Fetch user submissions when the component mounts or when page changes.
   // Only fetches while logged in — "Your Submissions" is inherently
@@ -90,7 +86,7 @@ const UserSubmissionsTable: React.FC<{ problemTitle?: string }> = ({
             <div className="mt-1 flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setIsLoginOpen(true)}
+                onClick={() => openLogin()}
                 className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium text-white transition-colors"
                 style={{ background: "#818CF8" }}
                 onMouseEnter={(e) => {
@@ -105,7 +101,7 @@ const UserSubmissionsTable: React.FC<{ problemTitle?: string }> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setIsSignupOpen(true)}
+                onClick={() => openSignup()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border/10 bg-secondary px-3.5 py-1.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary/70"
               >
                 <UserPlus size={13} strokeWidth={2.3} />
@@ -223,37 +219,6 @@ const UserSubmissionsTable: React.FC<{ problemTitle?: string }> = ({
         isOpen={isCodeDialogOpen}
         onClose={() => setIsCodeDialogOpen(false)}
         submission={selectedSubmission}
-      />
-      {/* Auth dialogs — opened from the logged-out gate above */}
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
       />
     </>
   );
