@@ -6,9 +6,22 @@ import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/features/authStore";
 import { Mail } from "lucide-react";
 import { PropagateLoader } from "react-spinners";
+import { AuthDialogType } from "@/lib/authDialog/authDialogTypes";
+import { useAuthDraftState } from "@/hooks/useAuthDraft";
 
-export const MagicLinkButton: React.FC = () => {
-  const [email, setEmail] = useState("");
+interface MagicLinkButtonProps {
+  // The dialog this input sits in. When given, what's typed here is kept in
+  // sessionStorage so it survives a reload of that dialog.
+  draftScope?: AuthDialogType;
+}
+
+export const MagicLinkButton: React.FC<MagicLinkButtonProps> = ({
+  draftScope,
+}) => {
+  const [email, setEmail] = useAuthDraftState(
+    draftScope ?? null,
+    "magicLinkEmail",
+  );
   const [sent, setSent] = useState(false);
 
   const { sendMagicLink, isSendingMagicLink, error } = useAuthStore();
