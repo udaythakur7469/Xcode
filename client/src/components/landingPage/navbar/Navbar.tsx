@@ -3,16 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { MenubarMenu, MenubarTrigger } from "@/components/ui/menubar";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
 import { useUserStore } from "@/features/userStore";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import { ThemeToggle } from "@/components/themes/themeToggle";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
 import { ResetPasswordDialog } from "@/components/auth/resetPasswordPage/ResetPasswordDialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import AccountDropDown from "../helperComponents/AccountDropDown";
-import LogoutDialog from "../helperComponents/LogoutDialog";
-import { Dialog } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -35,27 +31,18 @@ const Navbar: React.FC<NavbarProps> = ({
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  // Dialog open/close state
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
+  // The login / signup / forgot-password / logout dialogs are rendered once
+  // for the whole app by AuthDialogHost - this just asks it to open them.
+  // Only the reset-password dialog is still owned here, since it opens from
+  // the emailed ?resetToken= link.
+  const { openLogin, openLogout } = useAuthDialog();
   const [isResetPasswordOpen, setIsResetPasswordOpen] = useState(false);
-
-  // Controlled so logging out can close this alongside the LogoutDialog
-  // instead of leaving it open underneath - see AccountDropDown's
-  // onOpenLogout prop for why this needs to be controlled at all.
-  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-
-  // Rendered unconditionally below (outside the isUserAuthenticated
-  // branch), independent of the dropdown's own open state - see
-  // AccountDropDown.tsx for why LogoutDialog moved out of there.
-  const [isLogoutOpen, setIsLogoutOpen] = useState(false);
 
   // The token read from ?resetToken= — kept in state so the dialog
   // can use it even after we clear it from the URL
   const [resetToken, setResetToken] = useState<string>("");
 
-  const { checkAuth, userData, isUserAuthenticated, isCheckingUserAuth, isHydrated } =
+  const { userData, isUserAuthenticated, isCheckingUserAuth, isHydrated } =
     useUserStore();
 
   // No mount-effect checkAuth() call here anymore - AuthProvider (mounted
@@ -80,14 +67,11 @@ const Navbar: React.FC<NavbarProps> = ({
     }
   }, [searchParams, router]);
 
-  // ── Redirect unauthenticated users away from /account ──────────────────────
-  useEffect(() => {
-    if (!isAuthChecked) return;
-    const isAccountPage = pathname?.includes("/account");
-    if (isAccountPage && isUserAuthenticated === false) {
-      router.push("/");
-    }
-  }, [isUserAuthenticated, pathname, router, isAuthChecked]);
+  // Redirecting unauthenticated users away from /account is owned by
+  // AccountAuthGate (it shows the "Login required · Redirecting in 3..."
+  // card, then goes back to the previous page). It used to also happen here,
+  // which sent them to "/" before that card could be read, and cut
+  // LogoutDialog's success countdown short when logging out on /account.
 
   const goToPage = (Button: string) => {
     switch (Button) {
@@ -111,7 +95,7 @@ const Navbar: React.FC<NavbarProps> = ({
       <ThemeToggle />
       <MenubarMenu>
         {isUserAuthenticated ? (
-          <DropdownMenu open={isAccountMenuOpen} onOpenChange={setIsAccountMenuOpen}>
+          <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <div className="cursor-pointer">
                 <Avatar>
@@ -120,12 +104,12 @@ const Navbar: React.FC<NavbarProps> = ({
                 </Avatar>
               </div>
             </DropdownMenuTrigger>
-            <AccountDropDown onOpenLogout={() => setIsLogoutOpen(true)} />
+            <AccountDropDown onOpenLogout={() => openLogout()} />
           </DropdownMenu>
         ) : (
           <MenubarTrigger
             className="h-full text-lg"
-            onClick={() => setIsLoginOpen(true)}
+            onClick={() => openLogin()}
           >
             Login
           </MenubarTrigger>
@@ -162,42 +146,6 @@ const Navbar: React.FC<NavbarProps> = ({
         variant={variant}
       />
 
-      {/* Login dialog */}
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      {/* Signup dialog */}
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      {/* Forgot password dialog */}
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
-
       {/* Reset password dialog — auto-opened by ?resetToken= in URL */}
       <ResetPasswordDialog
         isOpen={isResetPasswordOpen}
@@ -205,19 +153,9 @@ const Navbar: React.FC<NavbarProps> = ({
         onClose={() => setIsResetPasswordOpen(false)}
         openLogin={() => {
           setIsResetPasswordOpen(false);
-          setIsLoginOpen(true);
+          openLogin();
         }}
       />
-
-      {/* Logout dialog — rendered unconditionally, independent of
-          isUserAuthenticated, so clearUser() flipping that flag on
-          successful logout can never unmount this mid-flow. */}
-      <Dialog open={isLogoutOpen} onOpenChange={setIsLogoutOpen}>
-        <LogoutDialog
-          onClose={() => setIsLogoutOpen(false)}
-          onLoggedOut={() => setIsAccountMenuOpen(false)}
-        />
-      </Dialog>
     </>
   );
 };
