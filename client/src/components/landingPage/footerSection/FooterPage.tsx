@@ -1,11 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
 import { useUserStore } from "@/features/userStore";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import Link from "next/link";
 
 type FooterPageProps = {};
@@ -14,10 +12,8 @@ const FooterPage: React.FC<FooterPageProps> = () => {
   const router = useRouter();
   const pathname = usePathname();
 
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
-  const { checkAuth, userData } = useUserStore();
+  const { userData } = useUserStore();
+  const { openLogin, openSignup } = useAuthDialog();
 
   const goToAccountPage = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -120,7 +116,7 @@ const FooterPage: React.FC<FooterPageProps> = () => {
                 <li>
                   <button
                     type="button"
-                    onClick={() => setIsSignupOpen(true)}
+                    onClick={() => openSignup()}
                     className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
                   >
                     Sign up
@@ -129,7 +125,7 @@ const FooterPage: React.FC<FooterPageProps> = () => {
                 <li>
                   <button
                     type="button"
-                    onClick={() => setIsLoginOpen(true)}
+                    onClick={() => openLogin()}
                     className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
                   >
                     Log in
@@ -146,38 +142,8 @@ const FooterPage: React.FC<FooterPageProps> = () => {
           </div>
         </div>
       </footer>
-
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
     </>
   );
 };
+
 export default FooterPage;
