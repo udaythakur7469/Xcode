@@ -28,12 +28,20 @@ interface authData {
   // flash-of-logged-out-content this flag exists to prevent.
   isHydrated: boolean;
   isProfileDetailsLoading: boolean;
+  // True from the moment LogoutDialog starts logging out until the logout
+  // redirect has been handled. logout() flips isUserAuthenticated to false
+  // the instant the API call succeeds; on /account, AccountAuthGate would
+  // treat that as "session lost" and lock the page / start its own redirect,
+  // cutting LogoutDialog's success countdown short. The gate ignores the
+  // signed-out state while this is true. Not persisted (see partialize).
+  isLoggingOut: boolean;
   message: string | null;
   checkAuth: () => Promise<void>;
   fetchProfileDetails: () => Promise<void>;
   setUser: (user: User) => void;
   clearUser: () => void;
   setHydrated: () => void;
+  setIsLoggingOut: (isLoggingOut: boolean) => void;
   updateDescription: (description: string) => Promise<void>;
   updateLinks: (links: Record<string, string>) => Promise<void>;
   updateProfileData: (data: {
@@ -65,11 +73,13 @@ export const useUserStore = create<authData>()(
       isCheckingUserAuth: true,
       isHydrated: false,
       isProfileDetailsLoading: false,
+      isLoggingOut: false,
       message: null,
       userLinks: null,
       solvedLanguages: null,
       heatmapData: null,
       setHydrated: () => set({ isHydrated: true }),
+      setIsLoggingOut: (isLoggingOut: boolean) => set({ isLoggingOut }),
       setUser: (user: User) => {
         checkAuthRequestId++; // invalidate any in-flight checkAuth() calls
         set({
@@ -116,7 +126,9 @@ export const useUserStore = create<authData>()(
           const existing = get().userData;
 
           set({
-            userData: existing ? { ...existing, ...identity } : (identity as User),
+            userData: existing
+              ? { ...existing, ...identity }
+              : (identity as User),
             isUserAuthenticated: true,
             isCheckingUserAuth: false,
             isLoading: false,
@@ -124,15 +136,30 @@ export const useUserStore = create<authData>()(
         } catch (error: any) {
           if (requestId !== checkAuthRequestId) return; // stale — ignore
 
-          const errMsg = error.response?.data?.message || "Error getting user data";
-          set({
-            error: errMsg,
-            isCheckingUserAuth: false,
-            isUserAuthenticated: false,
-            userData: null,
-            userLinks: null,
-            isLoading: false,
-          });
+          // Only a 401 means "there is no valid session". A timeout, a
+          // dropped connection, a 429 or a 5xx says nothing about whether the
+          // session is still good - treating those as "signed out" would
+          // flip the UI to logged-out (and lock /account) on every network
+          // blip, now that AuthProvider re-checks on tab focus. For those,
+          // keep whatever auth state we already have, and don't set `error`:
+          // it's shared with the account dialogs, which display it.
+          if (error.response?.status === 401) {
+            const errMsg =
+              error.response?.data?.message || "Error getting user data";
+            set({
+              error: errMsg,
+              isCheckingUserAuth: false,
+              isUserAuthenticated: false,
+              userData: null,
+              userLinks: null,
+              isLoading: false,
+            });
+          } else {
+            set({
+              isCheckingUserAuth: false,
+              isLoading: false,
+            });
+          }
           throw error;
         }
       },
@@ -162,182 +189,190 @@ export const useUserStore = create<authData>()(
           throw error;
         }
       },
-  updateDescription: async (description: string) => {
-    try {
-      set({ isDataUpdating: true });
-      await axios.patch(`${API_URL}/user/profile`, { description });
-      set((state) => ({
-        userData: state.userData ? { ...state.userData, description } : null,
-        isDataUpdating: false,
-      }));
-    } catch (error: any) {
-      set({
-        error: error.response?.data?.message || "Failed to update description",
-        isDataUpdating: false,
-      });
-      throw error;
-    }
-  },
+      updateDescription: async (description: string) => {
+        try {
+          set({ isDataUpdating: true });
+          await axios.patch(`${API_URL}/user/profile`, { description });
+          set((state) => ({
+            userData: state.userData
+              ? { ...state.userData, description }
+              : null,
+            isDataUpdating: false,
+          }));
+        } catch (error: any) {
+          set({
+            error:
+              error.response?.data?.message || "Failed to update description",
+            isDataUpdating: false,
+          });
+          throw error;
+        }
+      },
 
-  updateLinks: async (links) => {
-    try {
-      set({ isDataUpdating: true });
-      await axios.patch(`${API_URL}/user/profile`, { links });
-      set({ isDataUpdating: false, userLinks: links }); // ✅ sync local state
-    } catch (error: any) {
-      set({
-        error: error.response?.data?.message || "Failed to update links",
-        isDataUpdating: false,
-      });
-      throw error;
-    }
-  },
+      updateLinks: async (links) => {
+        try {
+          set({ isDataUpdating: true });
+          await axios.patch(`${API_URL}/user/profile`, { links });
+          set({ isDataUpdating: false, userLinks: links }); // ✅ sync local state
+        } catch (error: any) {
+          set({
+            error: error.response?.data?.message || "Failed to update links",
+            isDataUpdating: false,
+          });
+          throw error;
+        }
+      },
 
-  updateInstitution: async (institution: string) => {
-    try {
-      set({ isDataUpdating: true });
-      await axios.patch(`${API_URL}/user/profile`, { institution });
-      set((state) => ({
-        userData: state.userData ? { ...state.userData, institution } : null,
-        isDataUpdating: false,
-      }));
-    } catch (error: any) {
-      set({
-        error: error.response?.data?.message || "Failed to update institution",
-        isDataUpdating: false,
-      });
-      throw error;
-    }
-  },
+      updateInstitution: async (institution: string) => {
+        try {
+          set({ isDataUpdating: true });
+          await axios.patch(`${API_URL}/user/profile`, { institution });
+          set((state) => ({
+            userData: state.userData
+              ? { ...state.userData, institution }
+              : null,
+            isDataUpdating: false,
+          }));
+        } catch (error: any) {
+          set({
+            error:
+              error.response?.data?.message || "Failed to update institution",
+            isDataUpdating: false,
+          });
+          throw error;
+        }
+      },
 
-  updateProfileData: async (data) => {
-    try {
-      set({ isDataUpdating: true });
-      await axios.patch(`${API_URL}/user/profile`, data);
+      updateProfileData: async (data) => {
+        try {
+          set({ isDataUpdating: true });
+          await axios.patch(`${API_URL}/user/profile`, data);
 
-      set((state) => ({
-        userData: state.userData
-          ? {
-              ...state.userData,
-              ...(data.description !== undefined && {
-                description: data.description,
-              }),
-              ...(data.links !== undefined && { links: data.links }), // ✅ sync links into userData
-            }
-          : null,
-        ...(data.links !== undefined && { userLinks: data.links }), // ✅ sync userLinks too
-        isDataUpdating: false,
-      }));
-    } catch (error: any) {
-      set({
-        error: error.response?.data?.message || "Failed to update profile data",
-        isDataUpdating: false,
-      });
-      throw error;
-    }
-  },
+          set((state) => ({
+            userData: state.userData
+              ? {
+                  ...state.userData,
+                  ...(data.description !== undefined && {
+                    description: data.description,
+                  }),
+                  ...(data.links !== undefined && { links: data.links }), // ✅ sync links into userData
+                }
+              : null,
+            ...(data.links !== undefined && { userLinks: data.links }), // ✅ sync userLinks too
+            isDataUpdating: false,
+          }));
+        } catch (error: any) {
+          set({
+            error:
+              error.response?.data?.message || "Failed to update profile data",
+            isDataUpdating: false,
+          });
+          throw error;
+        }
+      },
 
-  fetchSolvedLanguages: async () => {
-    try {
-      set({ isLanguagesLoading: true, error: null });
-      const response = await axios.get(`${API_URL}/user/userLanguages`);
-      set({
-        solvedLanguages: response.data.languages,
-        isLanguagesLoading: false,
-      });
-    } catch (error: any) {
-      const errMsg =
-        error.response?.data?.message || "Failed to fetch solved languages";
-      set({
-        error: errMsg,
-        isLanguagesLoading: false,
-        solvedLanguages: null,
-      });
-      throw error;
-    }
-  },
+      fetchSolvedLanguages: async () => {
+        try {
+          set({ isLanguagesLoading: true, error: null });
+          const response = await axios.get(`${API_URL}/user/userLanguages`);
+          set({
+            solvedLanguages: response.data.languages,
+            isLanguagesLoading: false,
+          });
+        } catch (error: any) {
+          const errMsg =
+            error.response?.data?.message || "Failed to fetch solved languages";
+          set({
+            error: errMsg,
+            isLanguagesLoading: false,
+            solvedLanguages: null,
+          });
+          throw error;
+        }
+      },
 
-  fetchHeatmapData: async () => {
-    try {
-      set({ isHeatmapLoading: true, error: null });
-      const response = await axios.get(`${API_URL}/user/heatmap`);
-      set({
-        heatmapData: response.data.heatmapData,
-        isHeatmapLoading: false,
-      });
-    } catch (error: any) {
-      const errMsg =
-        error.response?.data?.message || "Failed to fetch heatmap data";
-      set({
-        error: errMsg,
-        isHeatmapLoading: false,
-        heatmapData: null,
-      });
-      throw error;
-    }
-  },
+      fetchHeatmapData: async () => {
+        try {
+          set({ isHeatmapLoading: true, error: null });
+          const response = await axios.get(`${API_URL}/user/heatmap`);
+          set({
+            heatmapData: response.data.heatmapData,
+            isHeatmapLoading: false,
+          });
+        } catch (error: any) {
+          const errMsg =
+            error.response?.data?.message || "Failed to fetch heatmap data";
+          set({
+            error: errMsg,
+            isHeatmapLoading: false,
+            heatmapData: null,
+          });
+          throw error;
+        }
+      },
 
-  updateProfilePicture: async (file: File | Blob) => {
-    try {
-      set({ isDataUpdating: true });
+      updateProfilePicture: async (file: File | Blob) => {
+        try {
+          set({ isDataUpdating: true });
 
-      // Create FormData
-      const formData = new FormData();
-      formData.append("picture", file, "avatar.png");
+          // Create FormData
+          const formData = new FormData();
+          formData.append("picture", file, "avatar.png");
 
-      // Upload to backend
-      const response = await axios.patch(
-        `${API_URL}/user/profile/picture`,
-        formData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        },
-      );
+          // Upload to backend
+          const response = await axios.patch(
+            `${API_URL}/user/profile/picture`,
+            formData,
+            {
+              headers: {
+                "Content-Type": "multipart/form-data",
+              },
+            },
+          );
 
-      // Update local state with new user data
-      set((state) => ({
-        userData: state.userData
-          ? { ...state.userData, picture: response.data.imageUrl }
-          : null,
-        isDataUpdating: false,
-      }));
-    } catch (error: any) {
-      set({
-        error:
-          error.response?.data?.message || "Failed to update profile picture",
-        isDataUpdating: false,
-      });
-      throw error;
-    }
-  },
+          // Update local state with new user data
+          set((state) => ({
+            userData: state.userData
+              ? { ...state.userData, picture: response.data.imageUrl }
+              : null,
+            isDataUpdating: false,
+          }));
+        } catch (error: any) {
+          set({
+            error:
+              error.response?.data?.message ||
+              "Failed to update profile picture",
+            isDataUpdating: false,
+          });
+          throw error;
+        }
+      },
 
-  setDefaultAvatar: async (gender: "male" | "female") => {
-    try {
-      set({ isDataUpdating: true });
+      setDefaultAvatar: async (gender: "male" | "female") => {
+        try {
+          set({ isDataUpdating: true });
 
-      const response = await axios.patch(
-        `${API_URL}/user/profile/picture/default`,
-        { gender },
-      );
+          const response = await axios.patch(
+            `${API_URL}/user/profile/picture/default`,
+            { gender },
+          );
 
-      // Update local state with the default picture URL the server set
-      set((state) => ({
-        userData: state.userData
-          ? { ...state.userData, picture: response.data.imageUrl }
-          : null,
-        isDataUpdating: false,
-      }));
-    } catch (error: any) {
-      set({
-        error:
-          error.response?.data?.message || "Failed to set default avatar",
-        isDataUpdating: false,
-      });
-      throw error;
-    }
-  },
+          // Update local state with the default picture URL the server set
+          set((state) => ({
+            userData: state.userData
+              ? { ...state.userData, picture: response.data.imageUrl }
+              : null,
+            isDataUpdating: false,
+          }));
+        } catch (error: any) {
+          set({
+            error:
+              error.response?.data?.message || "Failed to set default avatar",
+            isDataUpdating: false,
+          });
+          throw error;
+        }
+      },
     }),
     {
       name: "xcode-user-identity",
