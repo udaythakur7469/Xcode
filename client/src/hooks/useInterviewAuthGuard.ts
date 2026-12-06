@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useUserStore } from "@/features/userStore";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 
 /**
  * Used by every "Take interview" / "Start an interview" style button.
@@ -11,15 +12,17 @@ import { useUserStore } from "@/features/userStore";
  * mounts, useUserStore already has a resolved isUserAuthenticated value
  * (the store is shared across client-side navigations) and
  * InterviewAuthGate never has to show its loading/blocking state.
+ *
+ * When the user turns out to be signed out, the login dialog opens with the
+ * interview's path as its destination. That path is kept in sessionStorage
+ * (see authDialogSession.ts) rather than in this hook's state, so it
+ * survives a reload of the dialog; AuthDialogHost takes the user there once
+ * they've signed in.
  */
 export const useInterviewAuthGuard = () => {
   const router = useRouter();
   const { checkAuth } = useUserStore();
-
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
-  const [pendingPath, setPendingPath] = useState<string | null>(null);
+  const { openLogin } = useAuthDialog();
 
   const goToInterview = useCallback(
     async (path: string) => {
@@ -28,35 +31,11 @@ export const useInterviewAuthGuard = () => {
       if (useUserStore.getState().isUserAuthenticated) {
         router.push(path);
       } else {
-        setPendingPath(path);
-        setIsLoginOpen(true);
+        openLogin({ next: path });
       }
     },
-    [checkAuth, router],
+    [checkAuth, openLogin, router],
   );
 
-  // Passed as onSuccessfulAuth to Login/Signup dialogs — re-confirms auth,
-  // closes whichever dialog was open, then continues on to the page the
-  // user originally clicked toward.
-  const onSuccessfulAuth = useCallback(async () => {
-    await checkAuth().catch(() => {});
-    setIsLoginOpen(false);
-    setIsSignupOpen(false);
-    setIsForgotPasswordOpen(false);
-    if (pendingPath) {
-      router.push(pendingPath);
-      setPendingPath(null);
-    }
-  }, [checkAuth, pendingPath, router]);
-
-  return {
-    goToInterview,
-    isLoginOpen,
-    setIsLoginOpen,
-    isSignupOpen,
-    setIsSignupOpen,
-    isForgotPasswordOpen,
-    setIsForgotPasswordOpen,
-    onSuccessfulAuth,
-  };
+  return { goToInterview };
 };
