@@ -19,11 +19,21 @@ import {
 } from "@/components/ui/form";
 import { useAuthStore } from "@/features/authStore";
 import { PropagateLoader } from "react-spinners";
-import { EyeOff, Eye } from "lucide-react";
+import { EyeOff, Eye, Check } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
 import { OAuthButtons } from "@/components/auth/helperComponents/OAuthButtons";
 import { MagicLinkButton } from "@/components/auth/helperComponents/MagicLinkButton";
+import {
+  useAuthDraftDefaults,
+  useAuthDraftFormSync,
+} from "@/hooks/useAuthDraft";
 
 const SUCCESS_MESSAGE_MS = 3000;
+const COUNTDOWN_START_SECONDS = 3;
+
+// The only field of this form that's kept across a reload. The password is
+// never saved anywhere.
+const LOGIN_DRAFT_FIELDS = ["email"] as const;
 
 interface LoginFormProps {
   onSuccess?: () => void;
@@ -43,25 +53,36 @@ export const LoginForm = ({
   openForgotPassword,
   onBusyChange,
 }: LoginFormProps) => {
+  const draft = useAuthDraftDefaults("login");
+
   const form = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: draft.email ?? "", password: "" },
   });
+
+  useAuthDraftFormSync(form, "login", LOGIN_DRAFT_FIELDS);
 
   const { login, isLoading, error } = useAuthStore();
   const [showPassword, setShowPassword] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_START_SECONDS);
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
 
   useEffect(() => {
     onBusyChange?.(isLoading || isSuccess);
   }, [isLoading, isSuccess, onBusyChange]);
 
-  // Guards against calling onSuccessfulAuth/onSuccess if this component
-  // happens to unmount before the success-message timeout fires.
+  // Guards against calling onSuccessfulAuth/onSuccess, or leaving the
+  // countdown ticking, if this component happens to unmount before the
+  // success-message timeout fires.
   useEffect(() => {
     return () => {
       if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+      if (countdownIntervalRef.current)
+        clearInterval(countdownIntervalRef.current);
     };
   }, []);
 
@@ -69,11 +90,19 @@ export const LoginForm = ({
     try {
       await login(loginData.email, loginData.password);
 
-      // Show "Login successful" in the button for a moment before actually
-      // closing anything - onBusyChange(true) above keeps the dialog
-      // non-dismissible for this window.
+      // Show "Login successful · Redirecting in 3…2…1" in the button
+      // before actually closing anything - onBusyChange(true) above keeps
+      // the dialog non-dismissible for this window.
       setIsSuccess(true);
+      setSecondsLeft(COUNTDOWN_START_SECONDS);
+
+      countdownIntervalRef.current = setInterval(() => {
+        setSecondsLeft((s) => Math.max(s - 1, 1));
+      }, 1000);
+
       successTimeoutRef.current = setTimeout(() => {
+        if (countdownIntervalRef.current)
+          clearInterval(countdownIntervalRef.current);
         onSuccessfulAuth?.();
         onSuccess?.();
       }, SUCCESS_MESSAGE_MS);
@@ -165,25 +194,66 @@ export const LoginForm = ({
         </div>
 
         {/* Magic Link */}
-        <MagicLinkButton />
+        <MagicLinkButton draftScope="login" />
 
         {/* Login button */}
         <Button
           type="submit"
           disabled={isBusy}
-          className="w-full flex items-center justify-center"
+          className="w-full flex items-center justify-center overflow-hidden"
         >
-          {isLoading ? (
-            <PropagateLoader
-              style={{ display: "flex", alignItems: "center", height: "100%" }}
-            />
-          ) : isSuccess ? (
-            "Login successful"
-          ) : error ? (
-            error
-          ) : (
-            "Login"
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {isLoading ? (
+              <motion.span
+                key="loading"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+                className="flex items-center"
+              >
+                <PropagateLoader
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    height: "100%",
+                  }}
+                />
+              </motion.span>
+            ) : isSuccess ? (
+              <motion.span
+                key="success"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
+                className="flex items-center gap-2 text-white"
+              >
+                <Check className="h-4 w-4 shrink-0" />
+                Login successful · Redirecting in {secondsLeft}...
+              </motion.span>
+            ) : error ? (
+              <motion.span
+                key="error"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                {error}
+              </motion.span>
+            ) : (
+              <motion.span
+                key="default"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                Login
+              </motion.span>
+            )}
+          </AnimatePresence>
         </Button>
 
         {/* Switch to signup */}
