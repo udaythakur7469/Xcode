@@ -4,6 +4,7 @@ import { useChatStore } from "@/features/chatStore";
 import { FloatingDialogOverlayControls } from "@/components/helperComponents/FloatingDialog";
 import ScopeToggle from "../shared/ScopeToggle";
 import PanelWindowControls from "../shared/PanelWindowControls";
+import PanelBackButton from "../shared/PanelBackButton";
 import SearchResultItem from "./SearchResultItem";
 
 interface TextSearchPanelProps {
@@ -35,14 +36,15 @@ const TextSearchPanel: React.FC<TextSearchPanelProps> = ({ dialogControls }) => 
     <div className="w-full h-full bg-[var(--background)] border border-white/10 rounded-lg shadow-lg flex flex-col overflow-hidden">
       {/* Header — same chrome family as the dialog's own header */}
       <div className="p-3 flex items-center justify-between bg-gradient-to-b from-[var(--brand-muted)] to-transparent border-b border-white/5 flex-shrink-0">
-        <div className="flex items-center gap-3 ml-2">
+        <div className="flex items-center gap-3 ml-1">
+          <PanelBackButton onClick={closeSearchPanel} />
           <Search size={19} />
           <span className="text-lg font-semibold">Search</span>
           <div className="ml-2">
             <ScopeToggle scope={textScope} onChange={setTextScope} />
           </div>
         </div>
-        <PanelWindowControls dialogControls={dialogControls} onBackToChat={closeSearchPanel} />
+        <PanelWindowControls dialogControls={dialogControls} />
       </div>
 
       {/* Search input */}
@@ -71,7 +73,8 @@ const TextSearchPanel: React.FC<TextSearchPanelProps> = ({ dialogControls }) => 
       <div className="flex-1 overflow-y-auto px-4 pb-4 max-w-[640px] mx-auto w-full">
         {!textQuery.trim() ? (
           <div className="py-10 text-center text-zinc-500 text-sm">
-            Start typing to search your {textScope === "chat" ? "current chat" : "chats"}.
+            Start typing to search your{" "}
+            {textScope === "chat" ? "current chat" : "chats"}.
           </div>
         ) : textSearchError && !isSearchingText ? (
           <div className="py-10 text-center text-red-400 text-sm">
@@ -88,7 +91,9 @@ const TextSearchPanel: React.FC<TextSearchPanelProps> = ({ dialogControls }) => 
                 key={result.messageId}
                 result={result}
                 scope={textScope}
-                onClick={() => handleResultClick(result.chatId, result.messageId)}
+                onClick={() =>
+                  handleResultClick(result.chatId, result.messageId)
+                }
               />
             ))}
             {textNextCursor && (
