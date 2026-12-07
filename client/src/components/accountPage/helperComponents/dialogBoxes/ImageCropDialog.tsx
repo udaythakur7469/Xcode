@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import {
   useImageCropper,
   CROP_STAGE_SIZE,
+  CROP_HOLE_DIAMETER,
   CROP_ZOOM_MIN,
   CROP_ZOOM_MAX,
 } from "@/hooks/useImageCropper";
@@ -25,12 +26,6 @@ type ImageCropDialogProps = {
   onBack: () => void;
   onSave: (blob: Blob) => Promise<void>;
 };
-
-// Diameter of the visible circular crop hole, in the same pixel space as
-// CROP_STAGE_SIZE (320). Kept as a plain constant (not a percentage) so the
-// CSS mask-image radial-gradient below and the on-screen ring line up with
-// pixel precision regardless of stage size.
-const CROP_HOLE_DIAMETER = 220;
 
 const ImageCropDialog: React.FC<ImageCropDialogProps> = ({
   isOpen,
@@ -114,6 +109,7 @@ const ImageCropDialog: React.FC<ImageCropDialogProps> = ({
           onPointerDown={handlePointerDown}
         >
           {imageSrc && (
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               key={imageSrc}
               onLoad={handleImageLoad}

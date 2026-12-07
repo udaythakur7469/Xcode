@@ -1,5 +1,5 @@
 import React from "react";
-import { ImagePlus, Camera } from "lucide-react";
+import { ImagePlus, Camera, ArrowLeft } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,7 @@ import {
 type ImageSourceDialogProps = {
   isOpen: boolean;
   onClose: (open: boolean) => void;
+  onBack: () => void;
   onChooseFile: () => void;
   onTakePhoto: () => void;
 };
@@ -18,6 +19,7 @@ type ImageSourceDialogProps = {
 const ImageSourceDialog: React.FC<ImageSourceDialogProps> = ({
   isOpen,
   onClose,
+  onBack,
   onChooseFile,
   onTakePhoto,
 }) => {
@@ -25,9 +27,19 @@ const ImageSourceDialog: React.FC<ImageSourceDialogProps> = ({
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-center">
-            Update profile picture
-          </DialogTitle>
+          <div className="relative flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onBack}
+              className="absolute left-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label="Back"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <DialogTitle className="text-center">
+              Update profile picture
+            </DialogTitle>
+          </div>
           <DialogDescription className="text-center">
             Choose an image from your device or take a new photo.
           </DialogDescription>

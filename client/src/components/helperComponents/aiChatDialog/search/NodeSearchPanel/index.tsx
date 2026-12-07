@@ -4,6 +4,7 @@ import { useChatStore } from "@/features/chatStore";
 import { FloatingDialogOverlayControls } from "@/components/helperComponents/FloatingDialog";
 import ScopeToggle from "../shared/ScopeToggle";
 import PanelWindowControls from "../shared/PanelWindowControls";
+import PanelBackButton from "../shared/PanelBackButton";
 import TreeCanvas, { TreeCanvasHandle } from "./TreeCanvas";
 import GraphSearchBar from "./GraphSearchBar";
 import RecenterButton from "./RecenterButton";
@@ -12,9 +13,13 @@ interface NodeSearchPanelProps {
   dialogControls: FloatingDialogOverlayControls;
 }
 
-const NodeSearchPanel: React.FC<NodeSearchPanelProps> = ({ dialogControls }) => {
+const NodeSearchPanel: React.FC<NodeSearchPanelProps> = ({
+  dialogControls,
+}) => {
   const nodeScope = useChatStore((s) => s.nodeScope);
-  const nodeGraphOpenedFromChatId = useChatStore((s) => s.nodeGraphOpenedFromChatId);
+  const nodeGraphOpenedFromChatId = useChatStore(
+    (s) => s.nodeGraphOpenedFromChatId,
+  );
   const setNodeScope = useChatStore((s) => s.setNodeScope);
   const closeSearchPanel = useChatStore((s) => s.closeSearchPanel);
 
@@ -29,7 +34,9 @@ const NodeSearchPanel: React.FC<NodeSearchPanelProps> = ({ dialogControls }) => 
   // All Chats mode needs the chat list — fetch once if not already loaded.
   useEffect(() => {
     if (nodeScope === "all" && userChats.length === 0) {
-      getUserChats().catch((err) => console.error("Failed to load chat list:", err));
+      getUserChats().catch((err) =>
+        console.error("Failed to load chat list:", err),
+      );
     }
   }, [nodeScope, userChats.length, getUserChats]);
 
@@ -49,14 +56,15 @@ const NodeSearchPanel: React.FC<NodeSearchPanelProps> = ({ dialogControls }) => 
     >
       {/* Header */}
       <div className="p-3 flex items-center justify-between bg-gradient-to-b from-[var(--brand-muted)] to-transparent border-b border-white/5 flex-shrink-0">
-        <div className="flex items-center gap-3 ml-2">
+        <div className="flex items-center gap-3 ml-1">
+          <PanelBackButton onClick={closeSearchPanel} />
           <GitBranch size={19} className="text-[var(--brand)]" />
           <span className="text-lg font-semibold">Message Tree</span>
           <div className="ml-2">
             <ScopeToggle scope={nodeScope} onChange={handleScopeChange} />
           </div>
         </div>
-        <PanelWindowControls dialogControls={dialogControls} onBackToChat={closeSearchPanel} />
+        <PanelWindowControls dialogControls={dialogControls} />
       </div>
 
       <GraphSearchBar
@@ -77,6 +85,7 @@ const NodeSearchPanel: React.FC<NodeSearchPanelProps> = ({ dialogControls }) => 
         }}
       />
 
+      <RecenterButton onClick={() => treeRef.current?.recenter()} />
     </div>
   );
 };

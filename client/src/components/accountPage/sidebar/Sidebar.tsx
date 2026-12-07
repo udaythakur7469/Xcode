@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { useUserStore } from "@/features/userStore";
 import {
   Avatar,
@@ -51,7 +51,32 @@ const Sidebar: React.FC<SidebarProps> = () => {
   const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cropObjectUrlRef = useRef<string | null>(null);
   const { toast } = useToast();
+
+  // Single place that sets the crop source. Blob URLs (from the file picker)
+  // are revoked as soon as they are replaced/cleared so they don't leak
+  // memory; data URLs (from the camera) need no cleanup.
+  const setCropSource = useCallback(
+    (src: string | null, isObjectUrl = false) => {
+      if (cropObjectUrlRef.current) {
+        URL.revokeObjectURL(cropObjectUrlRef.current);
+        cropObjectUrlRef.current = null;
+      }
+      if (src && isObjectUrl) cropObjectUrlRef.current = src;
+      setCropImageSrc(src);
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    return () => {
+      if (cropObjectUrlRef.current) {
+        URL.revokeObjectURL(cropObjectUrlRef.current);
+        cropObjectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   React.useEffect(() => {
     fetchSolvedLanguages();
@@ -133,12 +158,8 @@ const Sidebar: React.FC<SidebarProps> = () => {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      setCropImageSrc(e.target?.result as string);
-      setAvatarStep("crop");
-    };
-    reader.readAsDataURL(file);
+    setCropSource(URL.createObjectURL(file), true);
+    setAvatarStep("crop");
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -148,7 +169,7 @@ const Sidebar: React.FC<SidebarProps> = () => {
 
   // ── Step: Camera capture ───────────────────────────────────────────
   const handleCameraCapture = (dataUrl: string) => {
-    setCropImageSrc(dataUrl);
+    setCropSource(dataUrl);
     setAvatarStep("crop");
   };
 
@@ -163,7 +184,7 @@ const Sidebar: React.FC<SidebarProps> = () => {
         variant: "default",
       });
       setAvatarStep("none");
-      setCropImageSrc(null);
+      setCropSource(null);
     } catch (error: any) {
       toast({
         title: "Error",
@@ -377,11 +398,13 @@ const Sidebar: React.FC<SidebarProps> = () => {
       <DefaultAvatarDialog
         isOpen={avatarStep === "defaultAvatar"}
         onClose={(open) => setAvatarStep(open ? "defaultAvatar" : "none")}
+        onBack={() => setAvatarStep("options")}
         onConfirm={handleConfirmDefaultAvatar}
       />
       <ImageSourceDialog
         isOpen={avatarStep === "source"}
         onClose={(open) => setAvatarStep(open ? "source" : "none")}
+        onBack={() => setAvatarStep("options")}
         onChooseFile={handleChooseFile}
         onTakePhoto={handleTakePhoto}
       />
@@ -400,6 +423,6 @@ const Sidebar: React.FC<SidebarProps> = () => {
       />
     </div>
   );
-};
+};;
 
 export default Sidebar;
