@@ -9,6 +9,7 @@ import {
 } from "@/components/auth/schemas/signupSchema";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   Form,
   FormControl,
@@ -250,7 +251,11 @@ export const SignupForm = ({
         <Button
           type="submit"
           disabled={isBusy}
-          className="w-full flex items-center justify-center overflow-hidden"
+          className={cn(
+            "w-full flex items-center justify-center overflow-hidden",
+            isSuccess &&
+              "bg-green-700 text-white hover:bg-green-700 disabled:opacity-100",
+          )}
         >
           <AnimatePresence mode="wait" initial={false}>
             {isLoading ? (
@@ -277,7 +282,7 @@ export const SignupForm = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
-                className="flex items-center gap-2 text-white"
+                className="flex items-center gap-2"
               >
                 <Check className="h-4 w-4 shrink-0" />
                 Signup successful · Redirecting in {secondsLeft}...
