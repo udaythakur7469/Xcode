@@ -6,6 +6,7 @@ import { RotateCcw, AlertCircle } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useCalendarStore } from "@/features/calenderStore";
+import { useRefetchOnAuthChange } from "@/hooks/useRefetchOnAuthChange";
 import RevisionInfoButton from "@/components/problemDetailPage/helperComponents/revisionGuide/RevisionInfoButton";
 
 const diffColor: Record<string, string> = {
@@ -22,6 +23,10 @@ const RevisionQueue: React.FC = () => {
   React.useEffect(() => {
     fetchRevisionQueue();
   }, [fetchRevisionQueue]);
+
+  // The revision queue belongs to the signed-in user: load it after signing
+  // in, and let the 401 after signing out empty it (see fetchRevisionQueue).
+  useRefetchOnAuthChange(() => fetchRevisionQueue());
 
   if (isLoadingRevision) {
     return (
