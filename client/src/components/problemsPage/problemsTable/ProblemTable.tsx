@@ -21,6 +21,7 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ProblemTableSkeleton } from "./ProblemTableSkeleton";
 import { toIso, useCalendarStore } from "@/features/calenderStore";
+import { useRefetchOnAuthChange } from "@/hooks/useRefetchOnAuthChange";
 
 const ProblemTable: React.FC = () => {
   const {
@@ -59,6 +60,21 @@ const ProblemTable: React.FC = () => {
     getPaginatedProblems(pagination.currentPage, dateFrom, dateTo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagination.currentPage, difficultyFilter, dateFrom, dateTo]);
+
+  // Signing in, signing up or logging out from a dialog changes what this list
+  // should show: the solved marks, and the status / date filters, which only
+  // apply to a signed-in user (the server ignores them for a guest). So load
+  // it again through the same action as the first load - the skeleton and the
+  // error message behave the same - and drop the filters on sign-out.
+  useRefetchOnAuthChange((isSignedIn) => {
+    if (!isSignedIn) useProblemStore.setState({ statusFilter: null });
+
+    return getPaginatedProblems(
+      pagination.currentPage,
+      isSignedIn ? dateFrom : null,
+      isSignedIn ? dateTo : null,
+    );
+  });
 
   const table = useReactTable({
     data,
