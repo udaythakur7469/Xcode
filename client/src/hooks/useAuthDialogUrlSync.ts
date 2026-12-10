@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useUserStore } from "@/features/userStore";
-import { useAuthDialogStore } from "@/features/authDialogStore";
+import { useAuthStore } from "@/features/authStore";
 import {
   AUTH_DIALOG_PARAM,
   AuthDialogType,
@@ -64,7 +64,7 @@ export const useAuthDialogUrlSync = () => {
   const isArrivalPending = useRef(false);
 
   useEffect(() => {
-    const store = useAuthDialogStore.getState();
+    const store = useAuthStore.getState();
     const urlChanged = previousUrlType.current !== urlType;
     previousUrlType.current = urlType;
 
@@ -72,14 +72,17 @@ export const useAuthDialogUrlSync = () => {
       isArrivalPending.current = false;
 
       // Our own write catching up, or already showing what the URL says.
-      if (consumeAuthDialogUrlWrite(urlType) || urlType === store.activeType) {
+      if (
+        consumeAuthDialogUrlWrite(urlType) ||
+        urlType === store.activeAuthDialog
+      ) {
         return;
       }
 
       // The param was removed from outside while a dialog was open.
       if (urlType === null) {
-        store.setActive(null);
-        store.setOnSuccess(null);
+        store.setActiveAuthDialog(null);
+        store.setAuthDialogOnSuccess(null);
         clearAuthDialogSession();
         return;
       }
@@ -99,7 +102,7 @@ export const useAuthDialogUrlSync = () => {
     const chatGoesFirst = !AUTH_OVER_SHARED_CHAT_ENABLED && hasSharedChat;
 
     if (hasMatchingSession && fitsSignInState && !chatGoesFirst) {
-      store.setActive(urlType);
+      store.setActiveAuthDialog(urlType);
       return;
     }
 

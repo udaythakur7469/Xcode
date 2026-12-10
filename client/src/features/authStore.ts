@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import axios from "@/lib/axiosInstance";
 import { useUserStore } from "./userStore";
+import { AuthDialogType } from "@/lib/authDialog/authDialogTypes";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -37,7 +38,7 @@ interface AuthData {
   isAuthenticated: boolean;
   error: string | null;
   isLoading: boolean;
-  isSendingMagicLink : boolean;
+  isSendingMagicLink: boolean;
   message: string | null;
   signUp: (name: string, email: string, password: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
@@ -47,6 +48,12 @@ interface AuthData {
   resetPassword: (token: string, newPassword: string) => Promise<void>;
   clearError: () => void;
   clearMessage: () => void;
+  activeAuthDialog: AuthDialogType | null;
+  authDialogOnSuccess: (() => void | Promise<void>) | null;
+  setActiveAuthDialog: (type: AuthDialogType | null) => void;
+  setAuthDialogOnSuccess: (
+    onSuccess: (() => void | Promise<void>) | null,
+  ) => void;
 }
 
 export const useAuthStore = create<AuthData>((set) => ({
@@ -56,9 +63,14 @@ export const useAuthStore = create<AuthData>((set) => ({
   isLoading: false,
   isSendingMagicLink: false,
   message: null,
+  activeAuthDialog: null,
+  authDialogOnSuccess: null,
 
   clearError: () => set({ error: null }),
   clearMessage: () => set({ message: null }),
+  setActiveAuthDialog: (type) => set({ activeAuthDialog: type }),
+  setAuthDialogOnSuccess: (onSuccess) =>
+    set({ authDialogOnSuccess: onSuccess }),
 
   signUp: async (name: string, email: string, password: string) => {
     set({ isLoading: true, error: null });
@@ -68,7 +80,11 @@ export const useAuthStore = create<AuthData>((set) => ({
         password,
         name,
       });
-      set({ user: response.data.user, isAuthenticated: true, isLoading: false });
+      set({
+        user: response.data.user,
+        isAuthenticated: true,
+        isLoading: false,
+      });
       useUserStore.getState().setUser(response.data.user);
     } catch (error: any) {
       const errMsg = error.response?.data?.message || "Error signing up";
@@ -102,7 +118,12 @@ export const useAuthStore = create<AuthData>((set) => ({
     set({ isLoading: true, error: null });
     try {
       await axios.post(`${API_URL}/auth/logout`);
-      set({ user: null, isAuthenticated: false, error: null, isLoading: false });
+      set({
+        user: null,
+        isAuthenticated: false,
+        error: null,
+        isLoading: false,
+      });
       useUserStore.getState().clearUser();
     } catch (error: any) {
       set({ error: "Error logging out", isLoading: false });
@@ -119,7 +140,8 @@ export const useAuthStore = create<AuthData>((set) => ({
         message: "Magic link sent! Check your email.",
       });
     } catch (error: any) {
-      const errMsg = error.response?.data?.message || "Failed to send magic link";
+      const errMsg =
+        error.response?.data?.message || "Failed to send magic link";
       set({ error: errMsg, isLoading: false });
       throw error;
     }
@@ -131,10 +153,12 @@ export const useAuthStore = create<AuthData>((set) => ({
       await axios.post(`${API_URL}/auth/forgot-password`, { email });
       set({
         isLoading: false,
-        message: "If an account exists for that email, a reset link has been sent.",
+        message:
+          "If an account exists for that email, a reset link has been sent.",
       });
     } catch (error: any) {
-      const errMsg = error.response?.data?.message || "Failed to send reset email";
+      const errMsg =
+        error.response?.data?.message || "Failed to send reset email";
       set({ error: errMsg, isLoading: false });
       throw error;
     }
@@ -143,13 +167,18 @@ export const useAuthStore = create<AuthData>((set) => ({
   resetPassword: async (token: string, newPassword: string) => {
     set({ isLoading: true, error: null, message: null });
     try {
-      await axios.post(`${API_URL}/auth/reset-password`, { token, newPassword });
+      await axios.post(`${API_URL}/auth/reset-password`, {
+        token,
+        newPassword,
+      });
       set({
         isLoading: false,
-        message: "Password reset successfully. Please sign in with your new password.",
+        message:
+          "Password reset successfully. Please sign in with your new password.",
       });
     } catch (error: any) {
-      const errMsg = error.response?.data?.message || "Failed to reset password";
+      const errMsg =
+        error.response?.data?.message || "Failed to reset password";
       set({ error: errMsg, isLoading: false });
       throw error;
     }

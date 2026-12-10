@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { useAuthDialogStore } from "@/features/authDialogStore";
+import { useAuthStore } from "@/features/authStore";
 import {
   closeAuthDialog,
   openAuthDialog,
@@ -22,7 +22,7 @@ import { AuthDialogType } from "@/lib/authDialog/authDialogTypes";
  */
 export const useAuthDialog = () => {
   const router = useRouter();
-  const activeAuthDialog = useAuthDialogStore((state) => state.activeType);
+  const activeAuthDialog = useAuthStore((state) => state.activeAuthDialog);
 
   const replaceUrl = useCallback(
     (url: string) => router.replace(url, { scroll: false }),

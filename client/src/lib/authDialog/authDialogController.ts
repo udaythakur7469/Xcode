@@ -1,4 +1,4 @@
-import { useAuthDialogStore } from "@/features/authDialogStore";
+import { useAuthStore } from "@/features/authStore";
 import { AUTH_DIALOG_PARAM, AuthDialogType } from "./authDialogTypes";
 import { buildAuthDialogUrl } from "./authDialogUrl";
 import { isSafeInternalPath } from "./authDialogPath";
@@ -43,8 +43,8 @@ export const openAuthDialog = (
   options: OpenAuthDialogOptions,
   replaceUrl: ReplaceAuthDialogUrl,
 ) => {
-  const store = useAuthDialogStore.getState();
-  const isSwitchingDialogs = store.activeType !== null;
+  const store = useAuthStore.getState();
+  const isSwitchingDialogs = store.activeAuthDialog !== null;
   const next = isSafeInternalPath(options.next) ? options.next : null;
 
   if (isSwitchingDialogs) {
@@ -53,10 +53,11 @@ export const openAuthDialog = (
     startAuthDialogSession(type, next);
   }
 
-  store.setOnSuccess(
-    options.onSuccess ?? (isSwitchingDialogs ? store.onSuccess : null),
+  store.setAuthDialogOnSuccess(
+    options.onSuccess ??
+      (isSwitchingDialogs ? store.authDialogOnSuccess : null),
   );
-  store.setActive(type);
+  store.setActiveAuthDialog(type);
   writeAuthDialogUrl(type, replaceUrl);
 };
 
@@ -64,10 +65,10 @@ export const openAuthDialog = (
 // success countdown - because they all mean the same thing: forget the
 // dialog, what was typed into it, and where it was going.
 export const closeAuthDialog = (replaceUrl: ReplaceAuthDialogUrl) => {
-  const store = useAuthDialogStore.getState();
+  const store = useAuthStore.getState();
 
-  store.setActive(null);
-  store.setOnSuccess(null);
+  store.setActiveAuthDialog(null);
+  store.setAuthDialogOnSuccess(null);
   clearAuthDialogSession();
   writeAuthDialogUrl(null, replaceUrl);
 };

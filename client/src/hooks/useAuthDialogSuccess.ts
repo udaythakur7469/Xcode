@@ -3,7 +3,7 @@
 import { useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useUserStore } from "@/features/userStore";
-import { useAuthDialogStore } from "@/features/authDialogStore";
+import { useAuthStore } from "@/features/authStore";
 import { readAuthDialogNext } from "@/lib/authDialog/authDialogSession";
 import { isSafeInternalPath } from "@/lib/authDialog/authDialogPath";
 
@@ -25,7 +25,7 @@ export const useAuthDialogSuccess = () => {
   const checkAuth = useUserStore((state) => state.checkAuth);
 
   return useCallback(async () => {
-    const onSuccess = useAuthDialogStore.getState().onSuccess;
+    const onSuccess = useAuthStore.getState().authDialogOnSuccess;
     const next = readAuthDialogNext();
 
     try {
