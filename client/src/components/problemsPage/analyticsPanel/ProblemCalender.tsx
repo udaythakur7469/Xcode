@@ -5,6 +5,7 @@ import { DateRange } from "react-day-picker";
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { ActivityMap, toIso, useCalendarStore } from "@/features/calenderStore";
+import { useRefetchOnAuthChange } from "@/hooks/useRefetchOnAuthChange";
 import CalendarInfoButton from "@/components/problemDetailPage/helperComponents/calenderGuide/CalenderInfoButton";
 
 function heatStyle(count: number): React.CSSProperties {
@@ -131,6 +132,14 @@ const ProblemCalendar: React.FC = () => {
   React.useEffect(() => {
     fetchActivityData();
   }, [fetchActivityData]);
+
+  // The activity map, the selected date / range and the analytics panel all
+  // belong to the signed-in user. Signing out drops the selection (which also
+  // closes the panel) and the 401 empties the map; signing in loads it.
+  useRefetchOnAuthChange((isSignedIn) => {
+    if (!isSignedIn) clearSelection();
+    return fetchActivityData();
+  });
 
   const [displayMonth, setDisplayMonth] = React.useState<Date>(new Date());
 
