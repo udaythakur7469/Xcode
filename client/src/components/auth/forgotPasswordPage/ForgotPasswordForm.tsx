@@ -7,11 +7,11 @@ import { PropagateLoader } from "react-spinners";
 import { useAuthDraftState } from "@/hooks/useAuthDraft";
 
 interface ForgotPasswordFormProps {
-  onSuccess: () => void;
+  openLogin: () => void;
 }
 
 export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
-  onSuccess,
+  openLogin,
 }) => {
   // Kept in sessionStorage as it's typed so it survives a reload of the dialog.
   const [email, setEmail] = useAuthDraftState("forgot-password", "email");
@@ -22,7 +22,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
     if (!email) return;
     try {
       await forgotPassword(email);
-      // Don't call onSuccess — stay on the dialog to show the confirmation message
+      // Stay on the dialog to show the confirmation message
     } catch {
       // error already set in store
     }
@@ -47,7 +47,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           type="button"
           variant="outline"
           className="w-full"
-          onClick={onSuccess}
+          onClick={openLogin}
         >
           Back to login
         </Button>
@@ -90,6 +90,18 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           "Send reset link"
         )}
       </Button>
+
+      {/* Back to login - same link style as "Sign Up" / "Forgot password?" in the login dialog */}
+      <p className="text-sm text-center text-muted-foreground">
+        Remembered your password?{" "}
+        <button
+          type="button"
+          onClick={openLogin}
+          className="text-blue-500 hover:underline"
+        >
+          Log In
+        </button>
+      </p>
     </form>
   );
 };

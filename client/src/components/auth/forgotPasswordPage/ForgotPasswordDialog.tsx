@@ -26,12 +26,6 @@ export const ForgotPasswordDialog: React.FC<ForgotPasswordDialogProps> = ({
     }
   }, [isOpen, clearError, clearMessage]);
 
-  // "Back to login" - openLogin() replaces this dialog in one step, so there's
-  // no separate close first (that would forget what was typed).
-  const handleSuccess = () => {
-    openLogin();
-  };
-
   return (
     <CustomDialog isOpen={isOpen} onClose={onClose} title="Forgot password">
       <AnimatePresence mode="wait">
@@ -44,7 +38,7 @@ export const ForgotPasswordDialog: React.FC<ForgotPasswordDialogProps> = ({
             transition={{ duration: 0.5, ease: [0.4, 0, 0.2, 1] }}
           >
             <div className="p-4">
-              <ForgotPasswordForm onSuccess={handleSuccess} />
+              <ForgotPasswordForm openLogin={openLogin} />
             </div>
           </motion.div>
         )}
