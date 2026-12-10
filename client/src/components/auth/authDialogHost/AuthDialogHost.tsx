@@ -4,7 +4,7 @@ import React from "react";
 import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
 import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
 import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
-import LogoutDialog from "@/components/landingPage/helperComponents/LogoutDialog";
+import LogoutDialog from "@/components/auth/LogoutDialog";
 import { Dialog } from "@/components/ui/dialog";
 import { useAuthDialog } from "@/hooks/useAuthDialog";
 import { useAuthDialogSuccess } from "@/hooks/useAuthDialogSuccess";
