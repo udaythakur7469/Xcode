@@ -1,14 +1,25 @@
 "use client";
 
 import React from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { useUserStore } from "@/features/userStore";
 import { useAuthDialog } from "@/hooks/useAuthDialog";
 import RevealOnScroll from "../helperComponents/RevealOnScroll";
 
 const CTASection: React.FC = () => {
+  const router = useRouter();
+  const isUserAuthenticated = useUserStore(
+    (state) => state.isUserAuthenticated,
+  );
+  const userName = useUserStore((state) => state.userData?.name);
   const { openSignup } = useAuthDialog();
 
   const handleClick = () => {
+    if (isUserAuthenticated) {
+      router.push(`/account/${encodeURIComponent(userName || "")}`);
+      return;
+    }
     openSignup();
   };
 
@@ -42,7 +53,7 @@ const CTASection: React.FC = () => {
             className="bg-brand text-brand-foreground hover:bg-brand-dim px-8 py-6 text-base"
             onClick={handleClick}
           >
-            Create free account →
+            {isUserAuthenticated ? "Go to account →" : "Create free account →"}
           </Button>
         </RevealOnScroll>
       </div>
