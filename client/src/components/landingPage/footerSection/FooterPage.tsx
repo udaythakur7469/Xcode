@@ -12,8 +12,11 @@ const FooterPage: React.FC<FooterPageProps> = () => {
   const router = useRouter();
   const pathname = usePathname();
 
-  const { userData } = useUserStore();
-  const { openLogin, openSignup } = useAuthDialog();
+  const userData = useUserStore((state) => state.userData);
+  const isUserAuthenticated = useUserStore(
+    (state) => state.isUserAuthenticated,
+  );
+  const { openLogin, openSignup, openLogout } = useAuthDialog();
 
   const goToAccountPage = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -104,33 +107,49 @@ const FooterPage: React.FC<FooterPageProps> = () => {
                 Account
               </h5>
               <ul className="flex flex-col gap-2.5 text-sm">
-                <li>
-                  <button
-                    type="button"
-                    onClick={goToAccountPage}
-                    className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
-                  >
-                    My Account
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => openSignup()}
-                    className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
-                  >
-                    Sign up
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => openLogin()}
-                    className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
-                  >
-                    Log in
-                  </button>
-                </li>
+                {isUserAuthenticated ? (
+                  <>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={goToAccountPage}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        My Account
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openLogout()}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        Log out
+                      </button>
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openSignup()}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        Sign up
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openLogin()}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        Log in
+                      </button>
+                    </li>
+                  </>
+                )}
               </ul>
             </div>
           </div>
