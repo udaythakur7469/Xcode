@@ -140,21 +140,9 @@ const NotesButton: React.FC = () => {
 
   const openCount = openNoteIds.length;
 
-  // Alt + S: with no notes it creates one, otherwise it always opens the
-  // notes list (never toggles it shut), and Alt + S again while the list is
-  // open starts a new note. Esc closes the list.
-  useStickyNotesShortcut(() => {
-    if (checkLimitAndWarn()) return;
-
-    if (notes.length === 0) {
-      createNote(isUserAuthenticated);
-    } else if (dropdownOpen) {
-      setDropdownOpen(false);
-      createNote(isUserAuthenticated);
-    } else {
-      setDropdownOpen(true);
-    }
-  });
+  // Alt + S always starts a new note and never opens the notes list. At the
+  // 10-note limit it shows the same error toast as the "New Note" button.
+  useStickyNotesShortcut(handleNewNote);
 
   // Esc closes the notes list
   useEffect(() => {
@@ -219,6 +207,6 @@ const NotesButton: React.FC = () => {
       })}
     </>
   );
-};;
+};;;
 
 export default NotesButton;

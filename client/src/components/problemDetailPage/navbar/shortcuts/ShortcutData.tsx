@@ -312,6 +312,7 @@ export const shortcuts: Shortcut[] = [
     keys: ["Alt", "S"],
     category: "productivity",
     icon: StickyNote,
+    note: "Starts a new note. Shows an error if 10 notes are already open. Alt + Shift + S works too",
   },
   {
     id: "start-timer",
