@@ -47,6 +47,7 @@ const ProblemSidebarPanel: React.FC<ProblemSidebarPanelProps> = ({
     isDisabled: isAuthDialogOpen,
     isFiltersOpen,
     searchInputRef,
+    onOpenFilters: () => setIsFiltersOpen(true),
     onCloseFilters: () => setIsFiltersOpen(false),
     onClose,
   });
