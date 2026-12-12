@@ -16,11 +16,9 @@ import {
   searchProblems,
   updateHintUnlock,
   getRandomProblem,
-} from "../controllers/problemController.js";
-import {
-  getAdjacentProblems,
   getProblemNavigationList,
-} from "../controllers/problemNavigationController.js";
+  getAdjacentProblems,
+} from "../controllers/problemController.js";
 import { authMiddleware } from "../middlewares/authMiddleware.js";
 import {
   generateHintsLimiter,
