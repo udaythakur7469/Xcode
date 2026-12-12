@@ -86,13 +86,15 @@ const ProblemSearchInput: React.FC<ProblemSearchInputProps> = ({
         <button
           type="button"
           aria-label="Clear search"
+          title="Clear search (Esc)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             clearSearch();
             inputRef.current?.focus();
           }}
-          className="absolute right-1.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute right-2 top-1/2 z-10 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full bg-transparent text-foreground/70 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <X className="h-3 w-3" />
+          <X className="h-3.5 w-3.5" />
         </button>
       )}
     </div>
