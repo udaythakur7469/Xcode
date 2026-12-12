@@ -44,6 +44,7 @@ import {
   Eraser,
   PanelLeftClose,
   FilterX,
+  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 
@@ -380,6 +381,14 @@ export const shortcuts: Shortcut[] = [
     keys: ["/"],
     category: "help",
     icon: Search,
+    note: "While the problem sidebar is open",
+  },
+  {
+    id: "open-problem-filters",
+    name: "Open the problem list filters",
+    keys: ["Alt", "F"],
+    category: "help",
+    icon: SlidersHorizontal,
     note: "While the problem sidebar is open",
   },
   {
