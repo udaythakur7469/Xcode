@@ -12,6 +12,12 @@ import {
   isLowEffort,
   normalizeCode,
 } from "../services/hintsService.js";
+import {
+  getAdjacentProblemsFor,
+  getNavigationPage,
+  parseAdjacentProblemsQuery,
+  parseNavigationListQuery,
+} from "../services/problemNavigationService.js";
 
 interface CreateProblemInput {
   title: string;
@@ -1380,6 +1386,58 @@ export const getRandomProblem = async (req, res, next) => {
     });
   } catch (error) {
     logger.error("Error fetching random problem:", error);
+    next(error);
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────
+// Problem List sidebar + previous / next navigation (problem-detail page)
+// Separate from getProblems / searchProblems, which the /problems page and
+// the command bar keep using unchanged. The query logic lives in
+// services/problemNavigationService.ts
+// ─────────────────────────────────────────────────────────────────
+
+/**
+ * GET /problem/navigationList
+ * Cursor-paginated list with search, difficulty, topic and status filters
+ */
+export const getProblemNavigationList = async (req, res, next) => {
+  try {
+    const userId: number | null = req.user?.userId ?? req.user?.id ?? null;
+    const query = parseNavigationListQuery(req.query, userId);
+
+    const result = await getNavigationPage(query);
+
+    res.status(200).json({
+      message: "Problems fetched successfully",
+      ...result,
+    });
+  } catch (error) {
+    logger.error("Error fetching problem navigation list:", error);
+    next(error);
+  }
+};
+
+/**
+ * GET /problem/adjacent?title=<title>  (or ?id=<id>)
+ * Previous and next problem by id, for the navbar arrows
+ */
+export const getAdjacentProblems = async (req, res, next) => {
+  try {
+    const { id, title } = parseAdjacentProblemsQuery(req.query);
+
+    const {
+      current,
+      prev,
+      next: nextProblem,
+    } = await getAdjacentProblemsFor(id, title);
+
+    res.status(200).json({
+      message: "Adjacent problems fetched successfully",
+      data: { current, prev, next: nextProblem },
+    });
+  } catch (error) {
+    logger.error("Error fetching adjacent problems:", error);
     next(error);
   }
 };
