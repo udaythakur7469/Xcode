@@ -1,61 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import axios from "@/lib/axiosInstance";
 import { isCancel } from "axios";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-
-export interface AdjacentProblem {
-  id: number;
-  title: string;
-}
-
-interface AdjacentData {
-  prev: AdjacentProblem | null;
-  next: AdjacentProblem | null;
-}
-
-// Neighbours only change when a problem is added, so a short in-memory
-// cache is plenty: it makes stepping back and forth between problems
-// instant instead of re-hitting the API on every navigation.
-const CACHE_TTL_MS = 5 * 60 * 1000;
-const cache = new Map<string, { data: AdjacentData; at: number }>();
-
-const readCache = (title: string): AdjacentData | null => {
-  const entry = cache.get(title);
-  if (!entry) return null;
-  if (Date.now() - entry.at > CACHE_TTL_MS) {
-    cache.delete(title);
-    return null;
-  }
-  return entry.data;
-};
-
-const fetchAdjacent = async (
-  title: string,
-  signal?: AbortSignal,
-): Promise<AdjacentData> => {
-  const response = await axios.get(`${API_URL}/problem/adjacent`, {
-    params: { title },
-    signal,
-  });
-  const { prev = null, next = null } = response.data.data ?? {};
-  return { prev, next };
-};
-
-// Warms the cache for the problems the arrows lead to, so the NEXT click
-// after navigating is also instant. Failures are irrelevant here.
-const prefetch = (title: string | undefined) => {
-  if (!title || readCache(title)) return;
-  fetchAdjacent(title)
-    .then((data) => cache.set(title, { data, at: Date.now() }))
-    .catch(() => {});
-};
-
-/** Builds the same URL every other part of the app uses for a problem. */
-export const getProblemDetailUrl = (title: string) =>
-  `/problems/problem-detail?title=${encodeURIComponent(title)}&tab=description`;
+import {
+  cacheAdjacentProblems,
+  fetchAdjacentProblems,
+  getCachedAdjacentProblems,
+  prefetchAdjacentProblems,
+} from "@/services/adjacentProblemsService";
+import type { AdjacentProblems } from "@/types/problemList";
 
 /**
  * Previous / next problem (by problem id, across ALL problems) for the
@@ -64,13 +17,13 @@ export const getProblemDetailUrl = (title: string) =>
  * details finish loading.
  *
  * While the neighbours for the current title are not known yet
- * (`isLoading`) both are null, so the arrows can be disabled instead of
+ * (`isLoading`) both are null, so the arrows stay disabled instead of
  * pointing at the previous problem's neighbours.
  */
 export function useAdjacentProblems(title: string | null) {
   const [result, setResult] = useState<{
     forTitle: string;
-    data: AdjacentData;
+    problems: AdjacentProblems;
   } | null>(null);
   const [failedTitle, setFailedTitle] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -78,22 +31,22 @@ export function useAdjacentProblems(title: string | null) {
   useEffect(() => {
     if (!title) return;
 
-    const cached = readCache(title);
+    const cached = getCachedAdjacentProblems(title);
     if (cached) {
-      setResult({ forTitle: title, data: cached });
-      prefetch(cached.prev?.title);
-      prefetch(cached.next?.title);
+      setResult({ forTitle: title, problems: cached });
+      prefetchAdjacentProblems(cached.prev?.title);
+      prefetchAdjacentProblems(cached.next?.title);
       return;
     }
 
     const controller = new AbortController();
-    fetchAdjacent(title, controller.signal)
-      .then((data) => {
-        cache.set(title, { data, at: Date.now() });
+    fetchAdjacentProblems(title, controller.signal)
+      .then((problems) => {
+        cacheAdjacentProblems(title, problems);
         setFailedTitle(null);
-        setResult({ forTitle: title, data });
-        prefetch(data.prev?.title);
-        prefetch(data.next?.title);
+        setResult({ forTitle: title, problems });
+        prefetchAdjacentProblems(problems.prev?.title);
+        prefetchAdjacentProblems(problems.next?.title);
       })
       .catch((error) => {
         if (isCancel(error)) return;
@@ -103,14 +56,16 @@ export function useAdjacentProblems(title: string | null) {
     return () => controller.abort();
   }, [title, attempt]);
 
-  // If the lookup failed because the connection dropped, try again as
-  // soon as it comes back instead of leaving the arrows disabled.
+  // If the lookup failed because the connection dropped, try again as soon
+  // as it comes back instead of leaving the arrows disabled
   useEffect(() => {
     if (!failedTitle) return;
+
     const retry = () => {
       setFailedTitle(null);
       setAttempt((value) => value + 1);
     };
+
     window.addEventListener("online", retry);
     return () => window.removeEventListener("online", retry);
   }, [failedTitle]);
@@ -118,8 +73,8 @@ export function useAdjacentProblems(title: string | null) {
   const isReady = !!title && result?.forTitle === title;
 
   return {
-    prev: isReady ? result.data.prev : null,
-    next: isReady ? result.data.next : null,
+    prev: isReady ? result.problems.prev : null,
+    next: isReady ? result.problems.next : null,
     isLoading: !!title && !isReady && failedTitle !== title,
   };
 }
