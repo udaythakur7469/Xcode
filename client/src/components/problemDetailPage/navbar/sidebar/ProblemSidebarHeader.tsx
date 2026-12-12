@@ -37,7 +37,7 @@ const ProblemSidebarHeader: React.FC<ProblemSidebarHeaderProps> = ({
 
   return (
     <>
-      <div className="flex flex-none items-center gap-3 border-b px-3.5 py-3">
+      <div className="flex flex-none items-center gap-3 px-3.5 py-3">
         <button
           type="button"
           onClick={() => router.push("/problems")}
@@ -81,13 +81,19 @@ const ProblemSidebarHeader: React.FC<ProblemSidebarHeaderProps> = ({
         </Button>
       </div>
 
-      {/* Progress track: always rendered so logging in doesn't shift anything */}
-      <div className="h-[3px] flex-none bg-border">
+      {/* Progress track: always rendered so logging in doesn't shift anything.
+          It replaces the header's bottom border, and the fill is exactly as
+          thick as the track */}
+      <div className="h-[6px] flex-none bg-zinc-300 dark:bg-zinc-700">
         <motion.div
-          className="h-full bg-brand"
+          aria-hidden="true"
+          className="h-full rounded-full"
+          style={{
+            background: "linear-gradient(90deg, #22c55e 0%, #4ade80 100%)",
+          }}
           initial={false}
           animate={{ width: `${solvedPercent}%` }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
+          transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
         />
       </div>
     </>
