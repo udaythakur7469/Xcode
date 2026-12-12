@@ -58,6 +58,12 @@ const QuestionEditorial: React.FC<QuestionEditorialProps> = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Same reasoning as QuestionData: switching problems only changes
+    // ?title= on the same page, so this effect has to put the panel back
+    // into its loading state itself, and ignore responses for a problem the
+    // user has already left
+    let cancelled = false;
+
     const fetchProblemDetails = async () => {
       if (!problemTitle) {
         setError("Title is required");
@@ -65,17 +71,23 @@ const QuestionEditorial: React.FC<QuestionEditorialProps> = () => {
         return;
       }
 
+      setIsLoading(true);
+      setError(null);
       try {
         const editorialDetails = await getEditorialsByTitle(problemTitle);
-        setEditorial(editorialDetails);
+        if (!cancelled) setEditorial(editorialDetails);
       } catch (error) {
-        setError(error.message);
+        if (!cancelled) setError(error.message);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     fetchProblemDetails();
+
+    return () => {
+      cancelled = true;
+    };
   }, [problemTitle, getEditorialsByTitle]);
 
   return (
