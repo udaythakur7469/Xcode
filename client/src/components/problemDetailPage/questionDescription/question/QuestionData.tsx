@@ -68,23 +68,36 @@ const QuestionData: React.FC<QuestionDataProps> = ({ code, language }) => {
   const { socket } = useSocket();
 
   useEffect(() => {
+    // Switching problems (arrows / problem list) only changes ?title= on the
+    // same page, so this component is NOT remounted and this effect is the
+    // only place that can bring its state back to "loading a new problem".
+    // `cancelled` makes sure a slow response for a problem the user has
+    // already left can never overwrite the one they are on now
+    let cancelled = false;
+
     const fetchProblemDetails = async () => {
       if (!problemTitle) {
         setError("Title is required");
         setIsLoading(false);
         return;
       }
+      setIsLoading(true);
+      setError(null);
       try {
         const problemDetails = await getProblemByTitle(problemTitle);
-        setProblem(problemDetails);
+        if (!cancelled) setProblem(problemDetails);
       } catch (error: any) {
-        setError(error.message);
+        if (!cancelled) setError(error.message);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
     fetchProblemDetails();
     resetHints();
+
+    return () => {
+      cancelled = true;
+    };
   }, [problemTitle, getProblemByTitle, resetHints]);
 
   useEffect(() => {
