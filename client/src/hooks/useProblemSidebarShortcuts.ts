@@ -7,19 +7,22 @@ interface UseProblemSidebarShortcutsOptions {
   isDisabled: boolean;
   isFiltersOpen: boolean;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  onOpenFilters: () => void;
   onCloseFilters: () => void;
   onClose: () => void;
 }
 
 /**
  * Keyboard shortcuts of the Problem List sidebar:
- *   Esc  closes the filters first, then the sidebar
- *   /    jumps to the search box (unless you are already typing somewhere)
+ *   Esc    closes the filters first, then the sidebar
+ *   /      jumps to the search box (unless you are already typing somewhere)
+ *   Alt+F  opens the filters
  */
 export function useProblemSidebarShortcuts({
   isDisabled,
   isFiltersOpen,
   searchInputRef,
+  onOpenFilters,
   onCloseFilters,
   onClose,
 }: UseProblemSidebarShortcutsOptions) {
@@ -34,6 +37,19 @@ export function useProblemSidebarShortcuts({
         e.preventDefault();
         if (isFiltersOpen) onCloseFilters();
         else onClose();
+        return;
+      }
+
+      // e.code so it also works on layouts where Alt + letter types a symbol
+      if (
+        e.code === "KeyF" &&
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault();
+        if (!e.repeat && !isFiltersOpen) onOpenFilters();
         return;
       }
 
@@ -54,5 +70,12 @@ export function useProblemSidebarShortcuts({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isDisabled, isFiltersOpen, searchInputRef, onCloseFilters, onClose]);
+  }, [
+    isDisabled,
+    isFiltersOpen,
+    searchInputRef,
+    onOpenFilters,
+    onCloseFilters,
+    onClose,
+  ]);
 }
