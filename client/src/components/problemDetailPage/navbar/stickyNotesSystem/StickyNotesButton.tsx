@@ -16,6 +16,7 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import { useUserStore } from "@/features/userStore";
+import { useStickyNotesShortcut } from "@/hooks/useStickyNotesShortcut";
 import NotesDropdown from "./NotesDropdown";
 import {
   flushAllPendingSaves,
@@ -146,6 +147,9 @@ const NotesButton: React.FC = () => {
     .filter(Boolean) as StickyNote[];
 
   const openCount = openNoteIds.length;
+
+  // Alt + S does the same as clicking this button
+  useStickyNotesShortcut(handleButtonClick);
 
   return (
     <>
