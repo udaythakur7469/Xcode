@@ -138,18 +138,33 @@ const NotesButton: React.FC = () => {
     openNote(note.id);
   };
 
-  // ── Open notes (the visible floating ones) ────────────────
-  const openNotes = openNoteIds
-    .map((id) => {
-      const resolvedId = tempIdMap[id] ?? id;
-      return notes.find((n) => n.id === resolvedId);
-    })
-    .filter(Boolean) as StickyNote[];
-
   const openCount = openNoteIds.length;
 
-  // Alt + S does the same as clicking this button
-  useStickyNotesShortcut(handleButtonClick);
+  // Alt + S: with no notes it creates one, otherwise it always opens the
+  // notes list (never toggles it shut), and Alt + S again while the list is
+  // open starts a new note. Esc closes the list.
+  useStickyNotesShortcut(() => {
+    if (checkLimitAndWarn()) return;
+
+    if (notes.length === 0) {
+      createNote(isUserAuthenticated);
+    } else if (dropdownOpen) {
+      setDropdownOpen(false);
+      createNote(isUserAuthenticated);
+    } else {
+      setDropdownOpen(true);
+    }
+  });
+
+  // Esc closes the notes list
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDropdownOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dropdownOpen]);
 
   return (
     <>
@@ -204,6 +219,6 @@ const NotesButton: React.FC = () => {
       })}
     </>
   );
-};
+};;
 
 export default NotesButton;
