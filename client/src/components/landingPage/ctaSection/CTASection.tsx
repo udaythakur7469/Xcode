@@ -17,7 +17,8 @@ const CTASection: React.FC = () => {
 
   const handleClick = () => {
     if (isUserAuthenticated) {
-      router.push(`/account/${encodeURIComponent(userName || "")}`);
+      const name = encodeURIComponent(userName || "");
+      router.push(`/account/${name}`);
       return;
     }
     openSignup();
