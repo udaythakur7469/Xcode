@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import { useAiChatDialog } from "@/hooks/useAiChatDialog";
 
 export type FABType = "aiChat" | "commandBar";
 
@@ -23,7 +24,11 @@ export const useFABSystem = () => {
     useState(false);
 
   // Dialog states
-  const [aiChatDialogOpen, setAiChatDialogOpen] = useState(false);
+  // The AI chat's open state lives in the URL (?aiChat=open) so a reload
+  // brings it back - see useAiChatDialog. Same getter/setter shape as the
+  // useState it replaces, so nothing below or in the callers changes.
+  const { isAiChatOpen: aiChatDialogOpen, setAiChatOpen: setAiChatDialogOpen } =
+    useAiChatDialog();
   const [commandBarDialogOpen, setCommandBarDialogOpen] = useState(false);
 
   // Computed visibility - FAB is visible if not permanently hidden AND dialog is closed
