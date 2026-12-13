@@ -310,8 +310,8 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                     >
                       {linkCopied ? (
                         <>
-                          <Check size={12} />
-                          Copied
+                          <Check size={12} color="green" />
+                          <span className="text-green-600">Copied</span>
                         </>
                       ) : (
                         <>
