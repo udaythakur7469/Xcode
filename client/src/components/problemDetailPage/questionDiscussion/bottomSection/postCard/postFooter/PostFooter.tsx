@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React from "react";
 import { Heart, HeartOff, MessagesSquare, Share2 } from "lucide-react";
 import { usePostStore } from "@/features/postStore";
 import { formatCount } from "@/services/countService";
-import ShareDialog from "../sharePost/ShareDialog";
+import { useSharePostDialog } from "@/hooks/useSharePostDialog";
 
 type PostFooterProps = {
   postId: string;
@@ -22,7 +22,7 @@ const PostFooter: React.FC<PostFooterProps> = ({
   onCommentsClick,
 }) => {
   const { reactToPost, isReactingToPost, getPostCardData } = usePostStore();
-  const [isShareOpen, setIsShareOpen] = useState(false);
+  const { openSharePost } = useSharePostDialog();
 
   // Get current post data from the store (optimistic values live here)
   const currentPost = getPostCardData?.find((post) => post.id === postId);
@@ -106,20 +106,13 @@ const PostFooter: React.FC<PostFooterProps> = ({
         <div
           onClick={(e) => {
             e.stopPropagation();
-            setIsShareOpen(true);
+            openSharePost(postId);
           }}
           className="gap-x-2 flex flex-row items-center px-3.5 py-1.5 bg-background text-gray-300 rounded cursor-pointer transition-colors hover:opacity-80"
         >
           <Share2 size={16} className="text-purple-400" />
         </div>
       </div>
-
-      {/* Share dialog — opened from PostCard context (no prefetched data) */}
-      <ShareDialog
-        isOpen={isShareOpen}
-        onClose={() => setIsShareOpen(false)}
-        postId={postId}
-      />
     </>
   );
 };
