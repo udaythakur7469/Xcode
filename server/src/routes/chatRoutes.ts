@@ -66,6 +66,6 @@ router.route("/shared/:shareId").get(readLimiter, getSharedChat);
 // POST /api/chatShare/fork — auth required, forks snapshot into user's chats
 router.route("/fork").post(authMiddleware, readLimiter, forkSharedChat);
 
-router.post("/email", sendChatEmail);
+router.post("/email", authMiddleware, readLimiter, sendChatEmail);
 
 export default router;
