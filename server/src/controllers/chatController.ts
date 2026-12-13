@@ -1270,6 +1270,14 @@ export const sendChatEmail = async (req: any, res: any, next: any): Promise<void
     return;
   }
 
+  if (
+    typeof shareUrl !== "string" ||
+    !shareUrl.startsWith(`${process.env.FRONTEND_URL}?sharedChat=`)
+  ) {
+    res.status(400).json({ success: false, message: "Invalid share URL." });
+    return;
+  }
+
   try {
         await sendEmail(
           recipientEmail,
