@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { ArrowLeft, Share2 } from "lucide-react";
 import { usePostStore } from "@/features/postStore";
 import { MoonLoader } from "react-spinners";
 import { motion } from "framer-motion";
 import PostData from "./PostData";
 import { useCommentPanel } from "@/context/commentPanelContext";
-import ShareDialog from "../sharePost/ShareDialog";
+import { useSharePostDialog } from "@/hooks/useSharePostDialog";
 
 type FullPostPanelProps = {
   postId: string | null;
@@ -17,7 +17,7 @@ const FullPostPanel: React.FC<FullPostPanelProps> = ({ postId, onClose }) => {
     usePostStore();
 
   const { setIsOpen } = useCommentPanel();
-  const [isShareOpen, setIsShareOpen] = useState(false);
+  const { openSharePost } = useSharePostDialog();
 
   useEffect(() => {
     if (postId) {
@@ -61,10 +61,11 @@ const FullPostPanel: React.FC<FullPostPanelProps> = ({ postId, onClose }) => {
             All solutions
           </button>
 
-          {/* Share button — passes prefetchedPost so dialog skips the fetch */}
-          {fullPostData && !isGettingFullPost && (
+          {/* Share button — SharePostDialogHost hands the loaded post to the
+              dialog, so it skips the fetch */}
+          {fullPostData && !isGettingFullPost && postId && (
             <button
-              onClick={() => setIsShareOpen(true)}
+              onClick={() => openSharePost(postId)}
               className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded hover:bg-secondary"
               aria-label="Share post"
             >
@@ -102,16 +103,6 @@ const FullPostPanel: React.FC<FullPostPanelProps> = ({ postId, onClose }) => {
           )}
         </div>
       </motion.div>
-
-      {/* Share dialog — prefetchedPost avoids a redundant API call */}
-      {postId && (
-        <ShareDialog
-          isOpen={isShareOpen}
-          onClose={() => setIsShareOpen(false)}
-          postId={postId}
-          prefetchedPost={fullPostData}
-        />
-      )}
     </div>
   );
 };
