@@ -4,6 +4,7 @@ import React from "react";
 import TopSection from "./topSection/TopSection";
 import MiddleSection from "./middleSection/MiddleSection";
 import BottomSection from "./bottomSection/BottomSection";
+import SharePostDialogHost from "./bottomSection/postCard/sharePost/SharePostDialogHost";
 import { usePostStore } from "@/features/postStore";
 import { DiscussionSectionSkeleton } from "./DiscussionSectionSkeleton";
 
@@ -15,9 +16,7 @@ const DiscussionSection: React.FC = () => {
   return (
     <div className="flex flex-col h-full w-full gap-2 px-3 relative">
       {/* Loading Overlay */}
-      {isLoading && (
-        <DiscussionSectionSkeleton />
-      )}
+      {isLoading && <DiscussionSectionSkeleton />}
 
       <div className="h-[50px]">
         <TopSection />
@@ -28,6 +27,11 @@ const DiscussionSection: React.FC = () => {
       <div className="flex-1">
         <BottomSection />
       </div>
+
+      {/* The one share post dialog for every post card and the full post
+          panel. Here rather than in BottomSection because that swaps its
+          whole content for a spinner while posts are being searched. */}
+      <SharePostDialogHost />
     </div>
   );
 };
