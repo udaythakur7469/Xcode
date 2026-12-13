@@ -15,6 +15,7 @@ import {
   ChatContainerSidebar,
   ChatContainerWindow,
 } from "./aiChatDialog/ChatContainer";
+import ChatShareDialogHost from "./aiChatDialog/chat/ChatShareDialogHost";
 import SearchOverlays from "./aiChatDialog/search/SearchOverlays";
 import { useChatSearchShortcuts } from "./aiChatDialog/search/shared/useKeyboardShortcuts";
 import { useChatStore } from "@/features/chatStore";
@@ -198,6 +199,11 @@ const FloatingActionButtons = () => {
           onOpenLoginForSharedChat={openLoginForSharedChat}
         />
       </FloatingDialog>
+
+      {/* Opens on top of the AI chat from the sidebar's share icon. Rendered
+          here (not inside the sidebar) so it is mounted whenever the chat is,
+          which is what lets a reload bring it back. */}
+      <ChatShareDialogHost />
 
       <FloatingDialog
         open={commandBarDialogOpen}
