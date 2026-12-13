@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GitFork, Loader2, LogIn } from "lucide-react";
 import { SnapshotMessage, SharedChatData } from "@/features/chatStore";
-import ChatShareDialog from "./chat/ChatShareDialog";
+import { useChatShareDialog } from "@/hooks/useChatShareDialog";
 export type { SnapshotMessage, SharedChatData };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,10 +48,6 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
   const { isUserAuthenticated } = useUserStore();
   const searchParams = useSearchParams();
 
-  const [openSharePostDialog, setOpenSharePostDialog] =
-    useState<boolean>(false);
-  const [shareUrl, setShareUrl] = useState<string | null>("");
-
   const userChats = useChatStore((s) => s.userChats);
   const activeChatId = useChatStore((s) => s.activeChatId);
   const isLoadingUserChats = useChatStore((s) => s.isLoadingUserChats);
@@ -74,14 +70,20 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
   const isSharedMode = shareIdFromUrl !== null;
 
   // ── Share active chat ──────────────────────────────────────────────────────
-  // Called by the share icon in ChatSidebar on the active chat row.
+  // Called by the share icon in ChatSidebar on the active chat row. The share
+  // dialog itself is rendered by ChatShareDialogHost and driven by the URL
+  // (?chatShare=), so this only has to ask for it.
   const { shareChat, isSharingChat } = useChatStore();
+  const { openChatShare } = useChatShareDialog();
 
   const handleShareChat = async (chatId: string) => {
     try {
       const url = await shareChat(chatId);
-      setShareUrl(url);
-      setOpenSharePostDialog(true);
+      if (!url) {
+        toast.error("Failed to share chat — please try again");
+        return;
+      }
+      openChatShare(chatId, url);
     } catch (err: any) {
       const errMsg =
         err?.response?.data?.error?.message ||
@@ -262,12 +264,6 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <ChatShareDialog
-        isOpen={openSharePostDialog}
-        onClose={() => setOpenSharePostDialog(false)}
-        shareUrl={shareUrl}
-        chatId={activeChatId}
-      />
     </>
   );
 };
