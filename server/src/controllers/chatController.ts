@@ -5,7 +5,7 @@ import { generateAIResponse } from "../services/rag/aiService.js";
 import { sharedChatEmail } from "../emails/shareChatEmail.js";
 import { resetRefusalStateForBranch } from "../services/rag/refusalStateRepository.js";
 import { inheritSummaryForBranch } from "../services/rag/conversationSummaryManager.js";
-import { MailtrapClient } from "mailtrap";
+import { sendEmail } from "../services/emailService.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -1252,12 +1252,6 @@ export const forkSharedChat = async (req: any, res: any, next: any) => {
   }
 };
 
-
-const client = new MailtrapClient({
-  token: process.env.MAILTRAP_TOKEN!,
-  testInboxId: Number(process.env.MAILTRAP_INBOX_ID),
-});
-
 interface SendChatEmailBody {
   chatId: string;
   recipientEmail: string;
@@ -1277,15 +1271,12 @@ export const sendChatEmail = async (req: any, res: any, next: any): Promise<void
   }
 
   try {
-    await client.testing.send({
-      from: {
-        email: "mailtrap@example.com",
-        name: "Nova AI",
-      },
-      to: [{ email: recipientEmail }],
-      subject: "Someone shared a Nova AI chat with you",
-      html: sharedChatEmail({ shareUrl, chatTitle }),
-    });
+        await sendEmail(
+          recipientEmail,
+          "Someone shared a Nova AI chat with you",
+          sharedChatEmail({ shareUrl, chatTitle }),
+          "Nova AI",
+        );
 
     res.status(200).json({
       success: true,
