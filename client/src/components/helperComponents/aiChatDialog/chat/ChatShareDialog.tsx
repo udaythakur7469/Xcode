@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -12,6 +12,7 @@ import { Check, Copy, Link2, Loader2, Mail, Send, Share2 } from "lucide-react";
 import { SocialPlatform } from "@/types/share";
 import { buildChatSocialUrl, openSharePopup } from "@/lib/share/shareUtils";
 import { useChatStore } from "@/features/chatStore";
+import { useUrlDialogDraftState } from "@/hooks/useUrlDialogDraft";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -111,11 +112,26 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
   const [linkCopied, setLinkCopied] = useState(false);
 
   // ── Email state ────────────────────────────────────────────────────────
-  const [recipientEmail, setRecipientEmail] = useState("");
+  // The typed address is saved while the dialog is open, so a reload (the
+  // dialog comes back through ?chatShare=) doesn't lose it.
+  const [recipientEmail, setRecipientEmail] = useUrlDialogDraftState(
+    "chatShare",
+    "recipientEmail",
+    isOpen,
+  );
   const [emailStatus, setEmailStatus] = useState<
     "idle" | "sending" | "success" | "error"
   >("idle");
   const [emailMessage, setEmailMessage] = useState("");
+
+  // Every opening starts clean - the host keeps this component mounted, so
+  // without this a "Sent" from the last chat would still be showing.
+  useEffect(() => {
+    if (!isOpen) return;
+    setEmailStatus("idle");
+    setEmailMessage("");
+    setLinkCopied(false);
+  }, [isOpen]);
 
   const { sendChatEmail, isSendingChatEmail } = useChatStore();
 
@@ -194,7 +210,10 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                   >
                     {linkCopied ? (
                       <>
-                        <Check size={12} color="green" />
+                        <Check
+                          size={12}
+                          color="green"
+                        />
                         <span className="text-green-600">Copied</span>
                       </>
                     ) : (
