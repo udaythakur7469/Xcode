@@ -13,6 +13,17 @@ import { SocialPlatform } from "@/types/share";
 import { buildChatSocialUrl, openSharePopup } from "@/lib/share/shareUtils";
 import { useChatStore } from "@/features/chatStore";
 import { useUrlDialogDraftState } from "@/hooks/useUrlDialogDraft";
+import {
+  SHARE_COPY_BUTTON_CLASS,
+  SHARE_DIALOG_CONTENT_CLASS,
+  SHARE_DIALOG_HEADER_CLASS,
+  SHARE_DIVIDER_CLASS,
+  SHARE_EMAIL_BUTTON_CLASS,
+  SHARE_EMAIL_INPUT_CLASS,
+  SHARE_LABEL_CLASS,
+  SHARE_LINK_BOX_CLASS,
+  SOCIAL_IDLE_CLASS,
+} from "@/lib/share/shareDialogTheme";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -180,8 +191,8 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
   return (
     <>
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="w-auto p-0 overflow-hidden">
-          <DialogHeader className="px-5 pt-5 pb-3 border-b">
+        <DialogContent className={SHARE_DIALOG_CONTENT_CLASS}>
+          <DialogHeader className={SHARE_DIALOG_HEADER_CLASS}>
             <div className="flex items-center gap-2">
               <Share2 size={16} className="text-muted-foreground" />
               <DialogTitle className="text-base font-semibold">
@@ -194,26 +205,27 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
             <>
               {/* ── Section: Link ─────────────────────────────────── */}
               <div className="space-y-2">
-                <p className="text-xs font-medium text-white uppercase tracking-wider flex items-center gap-1.5">
+                <p
+                  className={`text-xs font-medium uppercase tracking-wider flex items-center gap-1.5 ${SHARE_LABEL_CLASS.link}`}
+                >
                   <Link2 size={12} />
                   Link
                 </p>
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 bg-secondary rounded-md px-3 py-2 text-xs text-white truncate font-mono">
+                  <div
+                    className={`flex-1 rounded-md px-3 py-2 text-xs text-white truncate font-mono ${SHARE_LINK_BOX_CLASS}`}
+                  >
                     {shareUrl}
                   </div>
                   <Button
                     size="sm"
                     variant={linkCopied ? "outline" : "secondary"}
                     onClick={handleCopyLink}
-                    className="shrink-0 gap-1.5 text-xs"
+                    className={`shrink-0 gap-1.5 text-xs ${linkCopied ? SHARE_COPY_BUTTON_CLASS : SHARE_COPY_BUTTON_CLASS}`}
                   >
                     {linkCopied ? (
                       <>
-                        <Check
-                          size={12}
-                          color="green"
-                        />
+                        <Check size={12} color="green" />
                         <span className="text-green-600">Copied</span>
                       </>
                     ) : (
@@ -226,11 +238,13 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                 </div>
               </div>
 
-              <div className="border-t" />
+              <div className={SHARE_DIVIDER_CLASS} />
 
               {/* ── Section: Primary Share ────────────────────────── */}
               <div className="space-y-2">
-                <p className="text-xs font-medium text-white uppercase tracking-wider">
+                <p
+                  className={`text-xs font-medium uppercase tracking-wider ${SHARE_LABEL_CLASS.primary}`}
+                >
                   🚀 Primary Share
                 </p>
                 <div className="grid grid-cols-3 gap-2">
@@ -238,7 +252,7 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                     <button
                       key={p.id}
                       onClick={() => handleChatSocialShare(p.id)}
-                      className={`flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border border-border text-white text-xs font-medium transition-all duration-150 ${p.color}`}
+                      className={`flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border text-white text-xs font-medium transition-all duration-150 ${SOCIAL_IDLE_CLASS[p.id]} ${p.color}`}
                     >
                       {p.icon}
                       {p.label}
@@ -247,11 +261,13 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                 </div>
               </div>
 
-              <div className="border-t" />
+              <div className={SHARE_DIVIDER_CLASS} />
 
               {/* ── Section: Email ────────────────────────────────── */}
               <div className="space-y-2">
-                <p className="text-xs font-medium text-white uppercase tracking-wider flex items-center gap-1.5">
+                <p
+                  className={`text-xs font-medium uppercase tracking-wider flex items-center gap-1.5 ${SHARE_LABEL_CLASS.email}`}
+                >
                   <Mail size={12} />
                   Send via Email
                 </p>
@@ -269,14 +285,14 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                     onKeyDown={(e) => e.key === "Enter" && handleSendEmail()}
                     placeholder="friend@example.com"
                     disabled={isSendingChatEmail}
-                    className="flex-1 bg-secondary rounded-md px-3 py-2 text-xs text-white placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-border transition disabled:opacity-50"
+                    className={`flex-1 rounded-md px-3 py-2 text-xs text-white placeholder:text-muted-foreground focus:outline-none transition disabled:opacity-50 ${SHARE_EMAIL_INPUT_CLASS}`}
                   />
                   <Button
                     size="sm"
                     variant="secondary"
                     onClick={handleSendEmail}
                     disabled={isSendingChatEmail || emailStatus === "success"}
-                    className="shrink-0 gap-1.5 text-xs"
+                    className={`shrink-0 gap-1.5 text-xs ${SHARE_EMAIL_BUTTON_CLASS}`}
                   >
                     {isSendingChatEmail ? (
                       <Loader2 size={12} className="animate-spin" />
