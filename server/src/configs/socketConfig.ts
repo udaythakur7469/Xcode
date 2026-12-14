@@ -6,6 +6,9 @@ import {
   verifyRefreshToken,
 } from "../utils/tokenAndCookie.js";
 import logger from "./loggerConfig.js";
+import prisma from "./db.js";
+import { MAX_CONTEST_ROOMS_PER_SOCKET } from "./contestConfig.js";
+import { contestRoom, contestUserRoom } from "../utils/contestRooms.js";
 
 // ── Singleton socket server instance ──────────────────────────────────────
 // Exported so controllers can emit events without importing the full server.
@@ -55,6 +58,15 @@ const socketAuthMiddleware = (socket: Socket, next: (err?: Error) => void) => {
   }
 };
 
+// ── Contest id validation ──────────────────────────────────────────────────
+// Room names are built from client-supplied input, so anything that isn't a
+// positive integer is dropped before it can become a room.
+const parseContestId = (raw: unknown): number | null => {
+  const id =
+    typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
 // ── Room event handlers ────────────────────────────────────────────────────
 const registerRoomHandlers = (socket: Socket) => {
   // ── Problem room ──────────────────────────────────────────────────────
@@ -86,21 +98,63 @@ const registerRoomHandlers = (socket: Socket) => {
     logger.info(`Socket ${socket.id} left room ${room}`);
   });
 
-  // ── Contest room ──────────────────────────────────────────────────────
-  // Client emits this from the leaderboard and workspace pages. See
-  // contestSubmissionService.ts's recomputeRanksAndBroadcast() for what
-  // gets emitted into this room, and CONTEST_SYSTEM_EXPLAINED.md §10 for
-  // why it deliberately stops broadcasting live deltas during a freeze.
-  socket.on("contest:join", (contestId: string | number) => {
-    const room = `contest:${contestId}`;
-    socket.join(room);
-    logger.info(`Socket ${socket.id} joined room ${room}`);
+  // ── Contest rooms ─────────────────────────────────────────────────────
+  // Client emits this from the leaderboard and workspace pages. Every join
+  // validates the id and the contest, caps how many contest rooms one
+  // socket can hold, and joins TWO rooms: the public contest room (top of
+  // the board, lifecycle events) and — only for an authenticated socket —
+  // the user's own private room, keyed on the server-verified user id
+  // from the handshake, never on anything the client sends. See
+  // contestRealtimeService.ts for what is emitted into them, and
+  // CONTEST_SYSTEM_EXPLAINED.md §10 for why nothing is broadcast during
+  // a freeze.
+  socket.on("contest:join", async (rawContestId: string | number) => {
+    const contestId = parseContestId(rawContestId);
+    if (!contestId) return;
+
+    const joined: Set<number> = socket.data.contestIds ?? new Set<number>();
+    socket.data.contestIds = joined;
+    if (joined.has(contestId)) return;
+    if (joined.size >= MAX_CONTEST_ROOMS_PER_SOCKET) {
+      logger.warn(
+        `Socket ${socket.id} hit the contest room limit — ignoring join for contest ${contestId}`,
+      );
+      return;
+    }
+
+    // Reserve the slot before the async lookup so a burst of joins can't
+    // slip past the cap while the first lookup is still in flight.
+    joined.add(contestId);
+    try {
+      const contest = await prisma.contest.findUnique({
+        where: { id: contestId },
+        select: { id: true },
+      });
+      if (!contest) {
+        joined.delete(contestId);
+        return;
+      }
+      socket.join(contestRoom(contestId));
+      if (socket.data.userId)
+        socket.join(contestUserRoom(contestId, socket.data.userId));
+      logger.info(`Socket ${socket.id} joined contest ${contestId}`);
+    } catch (err) {
+      joined.delete(contestId);
+      logger.error(
+        `Socket ${socket.id} failed to join contest ${contestId}: ${(err as Error).message}`,
+      );
+    }
   });
 
-  socket.on("contest:leave", (contestId: string | number) => {
-    const room = `contest:${contestId}`;
-    socket.leave(room);
-    logger.info(`Socket ${socket.id} left room ${room}`);
+  socket.on("contest:leave", (rawContestId: string | number) => {
+    const contestId = parseContestId(rawContestId);
+    if (!contestId) return;
+
+    socket.leave(contestRoom(contestId));
+    if (socket.data.userId)
+      socket.leave(contestUserRoom(contestId, socket.data.userId));
+    (socket.data.contestIds as Set<number> | undefined)?.delete(contestId);
+    logger.info(`Socket ${socket.id} left contest ${contestId}`);
   });
 
   socket.on("disconnect", () => {
