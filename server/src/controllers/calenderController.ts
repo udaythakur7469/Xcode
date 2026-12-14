@@ -1,4 +1,5 @@
 import prisma from "../configs/db.js";
+import { PUBLIC_PROBLEM } from "../utils/problemVisibility.js";
 import createHttpError from "http-errors";
 import logger from "../configs/loggerConfig.js";
 import { getLocalDayBoundsUtc, localDayDiff } from "../utils/timezoneutil.js";
@@ -313,7 +314,7 @@ export const getPotd = async (req: any, res: any, next: any) => {
     }
 
     const candidates = await prisma.problem.findMany({
-      where: { id: { notIn: recentIds } },
+      where: { ...PUBLIC_PROBLEM, id: { notIn: recentIds } },
       select: {
         id: true,
         title: true,
@@ -449,7 +450,10 @@ export const markRevisionDone = async (req: any, res: any, next: any) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title: { equals: title, mode: "insensitive" } },
+      where: {
+        ...PUBLIC_PROBLEM,
+        title: { equals: title, mode: "insensitive" },
+      },
       select: { id: true },
     });
     if (!problem) return next(createHttpError.NotFound("Problem not found"));
