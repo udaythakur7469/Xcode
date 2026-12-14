@@ -6,7 +6,7 @@
 // That's on purpose: a rating bug is uniquely painful to walk back once
 // real users' numbers have moved, so this is the one piece of the contest
 // system meant to be testable against synthetic data in isolation before
-// contestLifecycleWorker.ts ever calls it for real. See
+// contestSettlementService.ts ever calls it for real. See
 // CONTEST_SYSTEM_EXPLAINED.md §7 for the full reasoning behind each of the
 // four refinements below.
 
@@ -29,7 +29,7 @@ const MAX_DELTA = 150; // rank-clamping — a single contest can't swing more th
 const NEW_PLAYER_K = 40; // high K while a rating hasn't converged yet
 const VETERAN_K = 20; // low K once it has
 const K_DECAY_CONTESTS = 10; // linearly interpolate from NEW_PLAYER_K to VETERAN_K over this many contests
-const DRIFT_CORRECTION = 2; // small downward nudge — keeps the population average from creeping up forever
+const DRIFT_CORRECTION = 2; // small downward nudge at weight 1.0 — keeps the population average from creeping up forever
 
 function expectedScore(ratingA: number, ratingB: number): number {
   return 1 / (1 + Math.pow(10, (ratingB - ratingA) / ELO_SCALE));
@@ -96,8 +96,12 @@ export function computeRatingDeltas(
     // default rating, which otherwise nudges the population average up
     // forever as existing players slowly "absorb" points from newcomers
     // calibrating. This is a small compensating adjustment, applied to
-    // everyone, not a different algorithm.
-    const delta = Math.round(rawDelta - DRIFT_CORRECTION);
+    // everyone, not a different algorithm. It scales with ratingWeight the
+    // same way the performance term does: a flat -2 on a Daily (weight 0.4)
+    // would swamp its tiny performance term and push almost everyone down
+    // regardless of how they played, while a Monthly (weight 1.5) can carry
+    // a proportionally larger nudge.
+    const delta = Math.round(rawDelta - DRIFT_CORRECTION * ratingWeight);
 
     results.push({
       userId: p.userId,
