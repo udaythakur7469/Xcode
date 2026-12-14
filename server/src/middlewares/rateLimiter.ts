@@ -299,3 +299,57 @@ export const forgotPasswordLimiter = rateLimit({
   message: "Too many password reset requests. Please try again in an hour.",
   failStrategy: "open",
 });
+
+// ─────────────────────────────────────────────────────────────────
+// CONTEST ROUTES
+// ─────────────────────────────────────────────────────────────────
+
+// Public, uncached-by-the-browser pages — the leaderboard, contest list,
+// lobby, profiles and journeys.
+export const contestBrowseLimiter = rateLimit({
+  redis,
+  limit: 60,
+  window: 60,
+  keyPrefix: "contest:browse",
+  identifier,
+  message: "Too many requests. Please slow down.",
+  failStrategy: "open",
+});
+
+export const contestRegisterLimiter = rateLimit({
+  redis,
+  limit: 10,
+  window: 60,
+  keyPrefix: "contest:register",
+  identifier,
+  message: "Too many registration requests. Please slow down.",
+  failStrategy: "open",
+});
+
+export const contestWorkspaceLimiter = rateLimit({
+  redis,
+  limit: 30,
+  window: 60,
+  keyPrefix: "contest:workspace",
+  identifier,
+  message: "Too many requests. Please slow down.",
+  failStrategy: "open",
+});
+
+// The one-click unsubscribe link in contest emails — no login, so it is
+// limited by IP.
+export const contestEmailLimiter = rateLimit({
+  redis,
+  limit: 20,
+  window: 60,
+  keyPrefix: "contest:email",
+  identifier: (req: any) => {
+    const ip =
+      (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+      req.socket?.remoteAddress ||
+      "unknown";
+    return `ip:${ip}`;
+  },
+  message: "Too many requests. Please try again in a minute.",
+  failStrategy: "open",
+});
