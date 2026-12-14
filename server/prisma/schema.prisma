@@ -388,6 +388,12 @@ model Submission {
 
   contestSubmission ContestSubmission?
 
+  // Token generated once per judged submission (see submitCode) and carried
+  // through the stats queue. updateStatistics() creates this row first, so
+  // a retried job hits the unique constraint instead of double-counting
+  // stats. Null for rows created before this column existed.
+  idempotencyKey String? @unique
+
   // Timestamps.
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt()
@@ -1001,6 +1007,18 @@ model Contest {
 
   status ContestStatus @default(SCHEDULED)
 
+  // When the SCHEDULED -> LIVE transition actually happened (null until
+  // then). Settlement compares this against startTime/endTime to decide
+  // whether an outage cut the live window short — see
+  // contestSettlementService.ts.
+  startedAt DateTime?
+
+  // Set, in the same transaction as the rating writes, once settlement
+  // has fully completed. A null value on an ENDED contest means
+  // settlement still has to run (or retry) — contestReconcilerService.ts
+  // keys off exactly this.
+  settledAt DateTime?
+
   // Snapshots written mid-flight by contestLifecycleWorker.ts — not
   // configuration, just data captured at a point in time. Shaped as
   // { userId, rank, solvedCount, penaltyMins, totalPoints,
@@ -1016,11 +1034,14 @@ model Contest {
   participants  ContestParticipant[]
   submissions   ContestSubmission[]
   ratingHistory RatingHistory[]
+  issues        ContestIssue[]
+  emailLogs     ContestEmailLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([status, startTime])
+  @@index([status, endTime])
 }
 
 enum ContestType {
@@ -1086,6 +1107,7 @@ model ContestParticipant {
 
   @@unique([contestId, userId])
   @@index([contestId, totalPoints, penaltyMins])
+  @@index([contestId, rank])
 }
 
 // Bridges a normal Submission to contest bookkeeping. Doesn't duplicate
@@ -1109,14 +1131,20 @@ model ContestSubmission {
   submission   Submission @relation(fields: [submissionId], references: [id])
   submissionId Int        @unique
 
-  submittedAtMins Int // minutes elapsed since contest start
+  submittedAtMins Int // whole minutes elapsed since contest start (floored)
   isAccepted      Boolean
-  isFirstAccept   Boolean @default(false)
+  isFirstAccept   Boolean @default(false) // written once, at settlement
+
+  // The exact instant the submit request reached the server (not when the
+  // stats job got processed). Standings are derived by folding these rows
+  // in submittedAt order, so same-minute submissions still order correctly.
+  submittedAt DateTime @default(now())
 
   createdAt DateTime @default(now())
 
   @@index([contestId, contestProblemId, isFirstAccept])
   @@index([contestId, userId])
+  @@index([contestId, userId, contestProblemId])
 }
 
 // One row per (user, contest) that was actually rated — a
@@ -1175,4 +1203,78 @@ model UserAchievement {
   unlockedAt DateTime @default(now())
 
   @@unique([userId, achievementId])
+}
+
+// =========================================================
+// Contest operations
+// ContestIssue / ContestEmailLog / ContestEmailOptOut back the
+// automation around the contest system: the daily issue digest, and the
+// reminder + result emails. See contestIssueService.ts,
+// contestDigestService.ts and contestEmailService.ts.
+// =========================================================
+
+enum ContestIssueSeverity {
+  CRITICAL
+  WARNING
+}
+
+// One row per distinct problem seen by the contest system. Repeats of the
+// same issue (same fingerprint, not yet digested) fold into one row by
+// bumping `occurrences`, so the daily digest reads as "failed 5 times"
+// rather than five lines. `resolvedAt` is set when the system heals the
+// issue itself, so the digest can show open vs. self-healed.
+model ContestIssue {
+  id Int @id @default(autoincrement())
+
+  contest   Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  contestId Int?
+
+  severity    ContestIssueSeverity
+  kind        String // e.g. "SETTLEMENT_FAILED" — see contestIssueService.ts
+  fingerprint String // kind + contestId — what "the same issue" means
+  message     String
+  details     Json?
+
+  occurrences Int       @default(1)
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  resolvedAt  DateTime?
+  digestedAt  DateTime? // set when included in a sent digest
+
+  @@index([digestedAt, lastSeenAt])
+  @@index([fingerprint, digestedAt])
+}
+
+enum ContestEmailKind {
+  REMINDER
+  RESULT
+}
+
+// One row per (contest, user, kind) email. The row is claimed before the
+// send and `sentAt` is stamped after, so a retried job can never send the
+// same email twice. userId is a plain Int (no relation) on purpose: the
+// User model stays untouched by the contest system.
+model ContestEmailLog {
+  id Int @id @default(autoincrement())
+
+  contest   Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  contestId Int
+
+  userId Int
+  kind   ContestEmailKind
+
+  sentAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@unique([contestId, userId, kind])
+}
+
+// Users who unsubscribed from contest reminder/result emails. A separate
+// contest-only table so no column is added to the shared User model.
+model ContestEmailOptOut {
+  id Int @id @default(autoincrement())
+
+  userId Int @unique
+
+  createdAt DateTime @default(now())
 }
