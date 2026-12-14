@@ -13,6 +13,14 @@ export interface StatsJobData {
   memoryInMegabytes: number;
   testCasesPassed: number;
   totalTestCases: number;
+  // Unique per judged submission (generated in submitCode) and used as the
+  // BullMQ jobId too. updateStatistics() stores it on the Submission row,
+  // so a retried job finds the row already there and does nothing twice.
+  idempotencyKey: string;
+  // ISO timestamp of when the submit request reached the server. Contest
+  // scoring uses this — not the time the job happens to be processed — so
+  // queue lag can never shift a penalty or push a submission past the end.
+  receivedAt: string;
   // Only present when the submission was made from inside a live contest
   // workspace — see submissionController.ts's submitCode. Absent for
   // every normal, non-contest submission, and for practice submissions
@@ -40,5 +48,24 @@ export const statsQueue = new Queue<StatsJobData>("stats-updates", {
 });
 
 export async function enqueueStatsUpdate(data: StatsJobData): Promise<void> {
-  await statsQueue.add("update-stats", data);
+  // The idempotency key doubles as the job id, so enqueueing the same
+  // judged submission twice can never create two jobs.
+  await statsQueue.add("update-stats", data, { jobId: data.idempotencyKey });
+}
+
+/**
+ * How many not-yet-finished stats jobs belong to this contest. Settlement
+ * waits for this to reach zero so a submission received before the end but
+ * still queued is counted in the final results.
+ */
+export async function countPendingContestStats(
+  contestId: number,
+): Promise<number> {
+  const jobs = await statsQueue.getJobs([
+    "waiting",
+    "active",
+    "delayed",
+    "prioritized",
+  ]);
+  return jobs.filter((job) => job.data.contestId === contestId).length;
 }
