@@ -7,6 +7,9 @@ services:
       dockerfile: ../Dockerfile.server
     container_name: xcode-server
     restart: always
+    # Gives the server time to finish in-flight jobs on SIGTERM (see
+    # server/src/utils/gracefulShutdown.ts, which force-exits at 50s).
+    stop_grace_period: 60s
     volumes:
       - ./server/.env:/app/.env:ro
     environment:
