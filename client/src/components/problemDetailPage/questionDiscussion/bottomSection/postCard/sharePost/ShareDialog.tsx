@@ -39,6 +39,16 @@ import {
 } from "@/lib/share/formatters";
 import { generateWarnings } from "@/lib/share/warnings";
 import SharePreviewModal from "./SharePreviewModal";
+import {
+  SHARE_COPY_BUTTON_CLASS,
+  SHARE_DIALOG_CONTENT_CLASS,
+  SHARE_DIALOG_HEADER_CLASS,
+  SHARE_DIVIDER_CLASS,
+  SHARE_LABEL_CLASS,
+  SHARE_LINK_BOX_CLASS,
+  SMART_OPTION_CLASS,
+  SOCIAL_IDLE_CLASS,
+} from "@/lib/share/shareDialogTheme";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -265,8 +275,8 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   return (
     <>
       <Dialog open={isOpen && !previewPlatform} onOpenChange={onClose}>
-        <DialogContent className="w-auto p-0 overflow-hidden">
-          <DialogHeader className="px-5 pt-5 pb-3 border-b">
+        <DialogContent className={SHARE_DIALOG_CONTENT_CLASS}>
+          <DialogHeader className={SHARE_DIALOG_HEADER_CLASS}>
             <div className="flex items-center gap-2">
               <Share2 size={16} className="text-muted-foreground" />
               <DialogTitle className="text-base font-semibold">
@@ -279,7 +289,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
             {/* ── Loading / error state ─────────────────────────────── */}
             {isFetching && (
               <div className="flex items-center justify-center px-10 py-10 gap-2 text-muted-foreground text-sm">
-                <Loader2 size={16} className="animate-spin" />
+                <Loader2 size={16} className="animate-spin text-violet-500" />
                 Loading post…
               </div>
             )}
@@ -294,19 +304,23 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
               <>
                 {/* ── Section: Link ─────────────────────────────────── */}
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                  <p
+                    className={`text-xs font-medium uppercase tracking-wider flex items-center gap-1.5 ${SHARE_LABEL_CLASS.link}`}
+                  >
                     <Link2 size={12} />
                     Link
                   </p>
                   <div className="flex items-center gap-2">
-                    <div className="flex-1 bg-secondary rounded-md px-3 py-2 text-xs text-muted-foreground truncate font-mono">
+                    <div
+                      className={`flex-1 rounded-md px-3 py-2 text-xs text-muted-foreground truncate font-mono ${SHARE_LINK_BOX_CLASS}`}
+                    >
                       {shareUrl}
                     </div>
                     <Button
                       size="sm"
                       variant={linkCopied ? "outline" : "secondary"}
                       onClick={handleCopyLink}
-                      className="shrink-0 gap-1.5 text-xs"
+                      className={`shrink-0 gap-1.5 text-xs ${linkCopied ? SHARE_COPY_BUTTON_CLASS : SHARE_COPY_BUTTON_CLASS}`}
                     >
                       {linkCopied ? (
                         <>
@@ -323,11 +337,13 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t" />
+                <div className={SHARE_DIVIDER_CLASS} />
 
                 {/* ── Section: Primary Share ────────────────────────── */}
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <p
+                    className={`text-xs font-medium uppercase tracking-wider ${SHARE_LABEL_CLASS.primary}`}
+                  >
                     🚀 Primary Share
                   </p>
                   <div className="grid grid-cols-3 gap-2">
@@ -335,7 +351,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                       <button
                         key={p.id}
                         onClick={() => handleSocialShare(p.id)}
-                        className={`flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border border-border text-muted-foreground text-xs font-medium transition-all duration-150 ${p.color}`}
+                        className={`flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border text-muted-foreground text-xs font-medium transition-all duration-150 ${SOCIAL_IDLE_CLASS[p.id]} ${p.color}`}
                       >
                         {p.icon}
                         {p.label}
@@ -344,11 +360,13 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t" />
+                <div className={SHARE_DIVIDER_CLASS} />
 
                 {/* ── Section: Smart Sharing ────────────────────────── */}
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <p
+                    className={`text-xs font-medium uppercase tracking-wider ${SHARE_LABEL_CLASS.content}`}
+                  >
                     🧠 Create Content
                   </p>
                   <div className="space-y-1.5">
@@ -357,7 +375,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                         key={opt.id}
                         onClick={() => handleSmartShare(opt.id)}
                         disabled={isFetching || !postData}
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border border-border hover:bg-secondary transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed group"
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed group ${SMART_OPTION_CLASS[opt.id].button}`}
                       >
                         <div>
                           <p className="text-sm font-medium">{opt.label}</p>
@@ -367,7 +385,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                         </div>
                         <ExternalLink
                           size={13}
-                          className="text-muted-foreground group-hover:text-foreground transition-colors shrink-0 ml-2"
+                          className={`transition-colors shrink-0 ml-2 ${SMART_OPTION_CLASS[opt.id].icon}`}
                         />
                       </button>
                     ))}
