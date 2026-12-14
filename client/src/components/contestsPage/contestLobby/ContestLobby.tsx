@@ -25,8 +25,8 @@ export default function ContestLobby() {
     try {
       await registerForContest(activeContest.id);
       toast.success("You're registered!");
-    } catch {
-      toast.error("Failed to register");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message ?? "Failed to register");
     } finally {
       setIsRegistering(false);
     }
