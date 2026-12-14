@@ -6,7 +6,8 @@ import {
 } from "../services/submissionService.js";
 import { enqueueStatsUpdate } from "../queues/statsQueue.js";
 import { enqueueAndWait } from "../queues/waitForJob.js";
-import { Difficulty, SubmissionStatus } from "@prisma/client";
+import { Difficulty, Prisma, SubmissionStatus } from "@prisma/client";
+import { randomUUID } from "crypto";
 import logger from "../configs/loggerConfig.js";
 import createHttpError from "http-errors";
 import {
@@ -15,6 +16,13 @@ import {
 } from "../configs/languageConfig.js";
 import { CacheService } from "@periodic/osmium";
 import redis from "../configs/redisConfig.js";
+import {
+  ContestProblemRef,
+  resolveContestRunAccess,
+  resolveContestSubmitAccess,
+} from "../services/contestSubmitGate.js";
+import { parseSubmitMode } from "../utils/contestRules.js";
+import { PUBLIC_PROBLEM } from "../utils/problemVisibility.js";
 
 const cache = new CacheService(redis);
 
@@ -104,6 +112,7 @@ export const storeBaseClassCode = async (req, res) => {
   const { problemId, language, baseClassCode, headerFiles, mainClassCode } =
     req.body;
   try {
+    // visibility-check: skip (authoring endpoint — must reach any problem)
     const problem = await prisma.problem.findUnique({
       where: { id: problemId },
     });
@@ -170,15 +179,46 @@ export const runCode = async (req, res, next) => {
     });
   }
 
+  // Contest context — optional. A run against a CONTEST_ONLY problem is
+  // only allowed with a valid one; see services/contestSubmitGate.ts.
+  const runContestId = req.body.contestId
+    ? parseInt(req.body.contestId)
+    : undefined;
+  const runContestProblemId = req.body.contestProblemId
+    ? parseInt(req.body.contestProblemId)
+    : undefined;
+  let runContestProblem: ContestProblemRef | undefined;
+
+  if (runContestId && runContestProblemId) {
+    const access = await resolveContestRunAccess({
+      userId: req.user.id ?? req.user.userId,
+      contestId: runContestId,
+      contestProblemId: runContestProblemId,
+      now: new Date(),
+    });
+    if (access.decision.kind === "rejected") {
+      return res
+        .status(access.decision.httpStatus)
+        .json({ error: access.decision.error, code: access.decision.code });
+    }
+    runContestProblem = access.contestProblem;
+  }
+
   let fullCode = "";
 
   try {
     const problemData = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...(runContestProblem ? {} : PUBLIC_PROBLEM) },
       include: { testCases: true, baseCodes: true },
     });
     if (!problemData)
       return res.status(404).json({ error: "Problem not found" });
+    if (runContestProblem && problemData.id !== runContestProblem.problemId) {
+      return res.status(400).json({
+        error: "This problem is not part of the given contest",
+        code: "PROBLEM_MISMATCH",
+      });
+    }
 
     const baseCode = problemData.baseCodes.find((b) => b.language === language);
     if (!baseCode)
@@ -309,6 +349,11 @@ function buildEarlyExitFailedTestCase(params: {
 // ─── submitCode ───────────────────────────────────────────────────────────────
 
 export const submitCode = async (req, res) => {
+  // Taken before anything else — before the contest checks and before
+  // judging, which can take seconds. This is the moment contest scoring
+  // and the contest cutoff are measured against.
+  const receivedAt = new Date();
+
   if (!req.user) {
     return res
       .status(401)
@@ -323,48 +368,56 @@ export const submitCode = async (req, res) => {
   }
 
   // Contest context — present only when submitting from inside a contest
-  // workspace. See recordContestSubmission()'s call site below for how
-  // this branches without touching the judging logic itself, and
+  // workspace. The decision (score it / treat it as practice / reject it)
+  // is made by services/contestSubmitGate.ts from the pure rules in
+  // utils/contestRules.ts; this function only acts on the answer, so the
+  // judging logic below never branches for contests. See
   // CONTEST_SYSTEM_EXPLAINED.md §9/§12 for the reasoning.
-  const contestId = req.body.contestId ? parseInt(req.body.contestId) : undefined;
-  const contestProblemId = req.body.contestProblemId ? parseInt(req.body.contestProblemId) : undefined;
-  let contestContext: { contestId: number; contestProblemId: number } | undefined;
+  const contestId = req.body.contestId
+    ? parseInt(req.body.contestId)
+    : undefined;
+  const contestProblemId = req.body.contestProblemId
+    ? parseInt(req.body.contestProblemId)
+    : undefined;
+  let contestContext:
+    | { contestId: number; contestProblemId: number }
+    | undefined;
+  let contestProblemRef: ContestProblemRef | undefined;
 
   if (contestId && contestProblemId) {
-    const userId = req.user.id ?? req.user.userId;
-    const [contest, participant, contestProblem] = await Promise.all([
-      prisma.contest.findUnique({ where: { id: contestId } }),
-      prisma.contestParticipant.findUnique({
-        where: { contestId_userId: { contestId, userId } },
-      }),
-      prisma.contestProblem.findUnique({ where: { id: contestProblemId } }),
-    ]);
-
-    if (!contest || contest.status === "SCHEDULED") {
-      return res
-        .status(400)
-        .json({ error: "This contest hasn't started yet" });
-    }
-    // Registration is only required while the contest is LIVE — that's
-    // the actual competition, and standings/rating are on the line.
-    // Once a contest has ENDED, anyone can submit against its problems
-    // for practice, registered or not.
-    if (contest.status === "LIVE" && !participant) {
-      return res
-        .status(403)
-        .json({ error: "You are not registered for this contest" });
-    }
-    if (!contestProblem || contestProblem.contestId !== contestId) {
-      return res
-        .status(400)
-        .json({ error: "This problem is not part of the given contest" });
+    const mode = parseSubmitMode(req.body.mode);
+    if (mode === null) {
+      return res.status(400).json({
+        error: 'mode must be "contest" or "practice"',
+        code: "INVALID_MODE",
+      });
     }
 
-    // ENDED contests stay solvable for practice — but deliberately don't
-    // get a contestContext, so nothing downstream (recordContestSubmission,
-    // rank, penalty, points, achievements) ever sees this as a contest
+    const access = await resolveContestSubmitAccess({
+      userId: req.user.id ?? req.user.userId,
+      contestId,
+      contestProblemId,
+      mode,
+      now: receivedAt,
+    });
+
+    if (access.decision.kind === "rejected") {
+      return res.status(access.decision.httpStatus).json({
+        error: access.decision.error,
+        code: access.decision.code,
+        ...(access.decision.retryAfterSeconds !== undefined
+          ? { retryAfterSeconds: access.decision.retryAfterSeconds }
+          : {}),
+      });
+    }
+
+    contestProblemRef = access.contestProblem;
+
+    // "practice" (after the end) deliberately doesn't get a
+    // contestContext, so nothing downstream (recordContestSubmission,
+    // rank, penalty, points, achievements) ever sees it as a contest
     // submission. It's judged exactly like a normal problem attempt.
-    if (contest.status === "LIVE") {
+    if (access.decision.kind === "contest") {
       contestContext = { contestId, contestProblemId };
     }
   }
@@ -379,7 +432,7 @@ export const submitCode = async (req, res) => {
 
   try {
     const problemData = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...(contestProblemRef ? {} : PUBLIC_PROBLEM) },
       select: {
         testCases: true,
         baseCodes: true,
@@ -390,6 +443,20 @@ export const submitCode = async (req, res) => {
     });
     if (!problemData)
       return res.status(404).json({ error: "Problem not found" });
+
+    // A contest context unlocks hidden problems, so it must name THIS
+    // problem — otherwise a participant could solve an easy problem and
+    // have it scored against a hard contest problem's points.
+    if (contestProblemRef && problemData.id !== contestProblemRef.problemId) {
+      return res.status(400).json({
+        error: "This problem is not part of the given contest",
+        code: "PROBLEM_MISMATCH",
+      });
+    }
+
+    // One key per judged submission: it becomes the stats job's id and is
+    // stored on the Submission row, so a retried job can never double-count.
+    const idempotencyKey = randomUUID();
 
     const baseCode = problemData.baseCodes.find((b) => b.language === language);
     if (!baseCode)
@@ -770,6 +837,8 @@ export const submitCode = async (req, res) => {
         memoryInMegabytes,
         testCasesPassed,
         totalTestCases,
+        idempotencyKey,
+        receivedAt: receivedAt.toISOString(),
         ...(contestContext ? { ...contestContext } : {}),
       }).catch((err) => {
         logger.error("Failed to enqueue statistics update (background):", err);
@@ -794,6 +863,8 @@ export const submitCode = async (req, res) => {
       memoryInMegabytes,
       testCasesPassed,
       totalTestCases,
+      idempotencyKey,
+      receivedAt: receivedAt.toISOString(),
       ...(contestContext ? { ...contestContext } : {}),
     }).catch((err) => {
       logger.error("Failed to enqueue statistics update (background):", err);
@@ -829,21 +900,18 @@ export const submitCode = async (req, res) => {
     );
 
     // Fast, synchronous check for immediate UI feedback (the "🥇 first to
-    // solve" badge). This is separate from — and runs ahead of —
-    // recordContestSubmission in the async stats worker, which is still
-    // the authoritative source that actually writes ContestSubmission
-    // and unlocks the achievement. In the rare case of two people
-    // solving within milliseconds of each other, the async worker's
-    // isFirstAccept write is what actually counts; this is just a
-    // best-effort instant signal so the editor doesn't have to wait on
-    // the background job to show it.
+    // solve" badge): is nobody else's accepted solution recorded yet? This
+    // is only a best-effort instant signal — who actually solved first is
+    // decided at settlement, from the exact submission timestamps (see
+    // contestSettlementService.ts), and that is also when the achievement
+    // is awarded.
     let isFirstAccept: boolean | undefined;
     if (contestContext) {
       const existingAccept = await prisma.contestSubmission.findFirst({
         where: {
           contestId: contestContext.contestId,
           contestProblemId: contestContext.contestProblemId,
-          isFirstAccept: true,
+          isAccepted: true,
         },
       });
       isFirstAccept = !existingAccept;
@@ -876,119 +944,153 @@ export const updateStatistics = async (
   memory: number,
   testCasesPassed: number,
   totalTestCases: number,
+  idempotencyKey?: string,
 ) => {
-  await prisma.stats.upsert({
-      where: { userId },
-      update: {
-        totalSolved:
-          submissionStatus === "accepted" ? { increment: 1 } : undefined,
-        easySolved:
-          submissionStatus === "accepted" && difficulty === "easy"
-            ? { increment: 1 }
-            : undefined,
-        mediumSolved:
-          submissionStatus === "accepted" && difficulty === "medium"
-            ? { increment: 1 }
-            : undefined,
-        hardSolved:
-          submissionStatus === "accepted" && difficulty === "hard"
-            ? { increment: 1 }
-            : undefined,
-      },
-      create: {
-        userId,
-        totalSolved: submissionStatus === "accepted" ? 1 : 0,
-        easySolved:
-          submissionStatus === "accepted" && difficulty === "easy" ? 1 : 0,
-        mediumSolved:
-          submissionStatus === "accepted" && difficulty === "medium" ? 1 : 0,
-        hardSolved:
-          submissionStatus === "accepted" && difficulty === "hard" ? 1 : 0,
-      },
+  const accepted = submissionStatus === "accepted";
+
+  // A retried job finds its Submission already there and does nothing
+  // twice. (The unique constraint on idempotencyKey is the backstop for the
+  // rare case of two attempts racing — see the catch below.)
+  if (idempotencyKey) {
+    const existing = await prisma.submission.findUnique({
+      where: { idempotencyKey },
     });
-
-  const problemStats = await prisma.problemStats.findUnique({
-    where: { problemId },
-  });
-  const totalAttempts = (problemStats?.totalAttempts || 0) + 1;
-  const totalSolved =
-    (problemStats?.totalSolved || 0) +
-    (submissionStatus === "accepted" ? 1 : 0);
-  const acceptanceRate = (totalSolved / totalAttempts) * 100;
-
-  await prisma.problemStats.upsert({
-    where: { problemId },
-    update: {
-      totalAttempts: { increment: 1 },
-      totalSolved:
-        submissionStatus === "accepted" ? { increment: 1 } : undefined,
-      acceptanceRate,
-    },
-    create: {
-      problemId,
-      totalAttempts: 1,
-      totalSolved: submissionStatus === "accepted" ? 1 : 0,
-      acceptanceRate: submissionStatus === "accepted" ? 100 : 0,
-    },
-  });
-
-  if (submissionStatus === "accepted") {
-    await prisma.solvedProblems.upsert({
-      where: { userId_problemId: { userId, problemId } },
-      update: { solvedAt: new Date() },
-      create: { userId, problemId, solvedAt: new Date() },
-    });
-
-    const solvedAt = new Date();
-    await prisma.problemRevision.createMany({
-      data: [
-        {
-          userId,
-          problemId,
-          reviewDate: new Date(solvedAt.getTime() + 1 * 86_400_000),
-        }, // +1 day
-        {
-          userId,
-          problemId,
-          reviewDate: new Date(solvedAt.getTime() + 7 * 86_400_000),
-        }, // +7 days
-        {
-          userId,
-          problemId,
-          reviewDate: new Date(solvedAt.getTime() + 30 * 86_400_000),
-        }, // +30 days
-      ],
-      skipDuplicates: true,
-    });
-
-    cache
-      .invalidateByTags([`calendar:revision:user:${userId}`])
-      .catch((err) =>
-        logger.error("Failed to invalidate revision queue cache:", err),
-      );
+    if (existing) return existing;
   }
 
-  const submission = await prisma.submission.create({
-    data: {
-      userId,
-      problemId,
-      status: submissionStatus,
-      code,
-      language,
-      runtime,
-      memory,
-      testCasesPassed,
-      totalTestCases,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    },
-  });
+  try {
+    // Everything below lands together or not at all — the Submission row
+    // is written first, so a half-applied attempt can never leave stats
+    // incremented without a submission to show for it.
+    const submission = await prisma.$transaction(
+      async (tx) => {
+        const created = await tx.submission.create({
+          data: {
+            userId,
+            problemId,
+            status: submissionStatus,
+            code,
+            language,
+            runtime,
+            memory,
+            testCasesPassed,
+            totalTestCases,
+            idempotencyKey,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        });
 
-  // Returned so statsWorker.ts can attach contest bookkeeping to the
-  // Submission row this call just created — the row doesn't exist yet
-  // at the time submitCode() enqueues the job, so its id can only be
-  // handed back from here, not passed in.
-  return submission;
+        await tx.stats.upsert({
+          where: { userId },
+          update: {
+            totalSolved: accepted ? { increment: 1 } : undefined,
+            easySolved:
+              accepted && difficulty === "easy" ? { increment: 1 } : undefined,
+            mediumSolved:
+              accepted && difficulty === "medium"
+                ? { increment: 1 }
+                : undefined,
+            hardSolved:
+              accepted && difficulty === "hard" ? { increment: 1 } : undefined,
+          },
+          create: {
+            userId,
+            totalSolved: accepted ? 1 : 0,
+            easySolved: accepted && difficulty === "easy" ? 1 : 0,
+            mediumSolved: accepted && difficulty === "medium" ? 1 : 0,
+            hardSolved: accepted && difficulty === "hard" ? 1 : 0,
+          },
+        });
+
+        // Increment first, then derive the rate from the row as it now
+        // stands — the upsert holds the row lock until commit, so two
+        // submissions to the same problem can't compute from stale counts.
+        const problemStats = await tx.problemStats.upsert({
+          where: { problemId },
+          update: {
+            totalAttempts: { increment: 1 },
+            totalSolved: accepted ? { increment: 1 } : undefined,
+          },
+          create: {
+            problemId,
+            totalAttempts: 1,
+            totalSolved: accepted ? 1 : 0,
+            acceptanceRate: accepted ? 100 : 0,
+          },
+        });
+        await tx.problemStats.update({
+          where: { problemId },
+          data: {
+            acceptanceRate:
+              (problemStats.totalSolved / problemStats.totalAttempts) * 100,
+          },
+        });
+
+        if (accepted) {
+          const solvedAt = new Date();
+          await tx.solvedProblems.upsert({
+            where: { userId_problemId: { userId, problemId } },
+            update: { solvedAt },
+            create: { userId, problemId, solvedAt },
+          });
+
+          await tx.problemRevision.createMany({
+            data: [
+              {
+                userId,
+                problemId,
+                reviewDate: new Date(solvedAt.getTime() + 1 * 86_400_000),
+              }, // +1 day
+              {
+                userId,
+                problemId,
+                reviewDate: new Date(solvedAt.getTime() + 7 * 86_400_000),
+              }, // +7 days
+              {
+                userId,
+                problemId,
+                reviewDate: new Date(solvedAt.getTime() + 30 * 86_400_000),
+              }, // +30 days
+            ],
+            skipDuplicates: true,
+          });
+        }
+
+        return created;
+      },
+      { maxWait: 5_000, timeout: 15_000 },
+    );
+
+    if (accepted) {
+      cache
+        .invalidateByTags([`calendar:revision:user:${userId}`])
+        .catch((err) =>
+          logger.error("Failed to invalidate revision queue cache:", err),
+        );
+    }
+
+    // Returned so statsWorker.ts can attach contest bookkeeping to the
+    // Submission row this call just created — the row doesn't exist yet
+    // at the time submitCode() enqueues the job, so its id can only be
+    // handed back from here, not passed in.
+    return submission;
+  } catch (err) {
+    // Two attempts racing on the same key: the loser's whole transaction
+    // rolled back on the unique constraint, so the winner's row is the
+    // one true result.
+    const lostRace =
+      idempotencyKey &&
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002";
+    if (lostRace) {
+      const existing = await prisma.submission.findUnique({
+        where: { idempotencyKey },
+      });
+      if (existing) return existing;
+    }
+    throw err;
+  }
 };
 
 export const getUserSubmissions = async (req, res, next) => {
