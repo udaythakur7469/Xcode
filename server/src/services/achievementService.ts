@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../configs/db.js";
 import logger from "../configs/loggerConfig.js";
 
@@ -11,23 +12,89 @@ import logger from "../configs/loggerConfig.js";
 //   - Cross-contest checks need a user's full history (total contests
 //     played, current streak).
 //
-// The one exception is "First to Solve", which is checked live, the
-// instant a submission comes in — see contestSubmissionService.ts — since
-// it's cheap and worth surfacing immediately rather than waiting for
-// settlement.
+// "First to Solve" is also awarded at settlement. Who submitted first is
+// decided from the exact submission timestamps (not from whichever
+// stats job happened to finish first), so it can only be known once every
+// submission is in — see contestSettlementService.ts.
 
 export const ACHIEVEMENT_CATALOG = [
-  { key: "FIRST_TO_SOLVE", name: "First to Solve", description: "Be the first to solve a problem in a contest.", icon: "🥇", category: "contest" },
-  { key: "NO_WRONG_SUBMISSION", name: "Clean Sheet", description: "Finish a contest with zero wrong submissions.", icon: "🎯", category: "contest" },
-  { key: "PERFECT_SCORE", name: "Perfect Score", description: "Solve every problem in a contest.", icon: "💯", category: "contest" },
-  { key: "TOP_10", name: "Podium Contender", description: "Finish in the top 10 of a contest.", icon: "🏆", category: "contest" },
-  { key: "TOP_100", name: "Top 100", description: "Finish in the top 100 of a contest.", icon: "📈", category: "contest" },
-  { key: "COMEBACK", name: "Comeback", description: "Finish far higher than where you sat at the midpoint.", icon: "😤", category: "contest" },
-  { key: "UPSET_WINNER", name: "Upset Winner", description: "Beat a field where you were a significant underdog.", icon: "⚡", category: "contest" },
-  { key: "FIVE_STREAK", name: "5-Streak", description: "Play 5 contests of the same type in a row, no gaps.", icon: "🔥", category: "streak" },
-  { key: "TWENTYFIVE_CONTESTS", name: "25 Contests", description: "Play 25 contests.", icon: "🗓️", category: "milestone" },
-  { key: "REACHED_EXPERT", name: "Reached Expert", description: "Reach a contest rating of 1650.", icon: "🔷", category: "rating" },
-  { key: "REACHED_MASTER", name: "Reached Master", description: "Reach a contest rating of 1900.", icon: "🟣", category: "rating" },
+  {
+    key: "FIRST_TO_SOLVE",
+    name: "First to Solve",
+    description: "Be the first to solve a problem in a contest.",
+    icon: "🥇",
+    category: "contest",
+  },
+  {
+    key: "NO_WRONG_SUBMISSION",
+    name: "Clean Sheet",
+    description: "Finish a contest with zero wrong submissions.",
+    icon: "🎯",
+    category: "contest",
+  },
+  {
+    key: "PERFECT_SCORE",
+    name: "Perfect Score",
+    description: "Solve every problem in a contest.",
+    icon: "💯",
+    category: "contest",
+  },
+  {
+    key: "TOP_10",
+    name: "Podium Contender",
+    description: "Finish in the top 10 of a contest.",
+    icon: "🏆",
+    category: "contest",
+  },
+  {
+    key: "TOP_100",
+    name: "Top 100",
+    description: "Finish in the top 100 of a contest.",
+    icon: "📈",
+    category: "contest",
+  },
+  {
+    key: "COMEBACK",
+    name: "Comeback",
+    description: "Finish far higher than where you sat at the midpoint.",
+    icon: "😤",
+    category: "contest",
+  },
+  {
+    key: "UPSET_WINNER",
+    name: "Upset Winner",
+    description: "Beat a field where you were a significant underdog.",
+    icon: "⚡",
+    category: "contest",
+  },
+  {
+    key: "FIVE_STREAK",
+    name: "5-Streak",
+    description: "Play 5 contests of the same type in a row, no gaps.",
+    icon: "🔥",
+    category: "streak",
+  },
+  {
+    key: "TWENTYFIVE_CONTESTS",
+    name: "25 Contests",
+    description: "Play 25 contests.",
+    icon: "🗓️",
+    category: "milestone",
+  },
+  {
+    key: "REACHED_EXPERT",
+    name: "Reached Expert",
+    description: "Reach a contest rating of 1650.",
+    icon: "🔷",
+    category: "rating",
+  },
+  {
+    key: "REACHED_MASTER",
+    name: "Reached Master",
+    description: "Reach a contest rating of 1900.",
+    icon: "🟣",
+    category: "rating",
+  },
 ] as const;
 
 export type AchievementKey = (typeof ACHIEVEMENT_CATALOG)[number]["key"];
@@ -43,36 +110,72 @@ export async function ensureAchievementCatalogSeeded() {
   for (const a of ACHIEVEMENT_CATALOG) {
     await prisma.achievement.upsert({
       where: { key: a.key },
-      update: { name: a.name, description: a.description, icon: a.icon, category: a.category },
-      create: { key: a.key, name: a.name, description: a.description, icon: a.icon, category: a.category },
+      update: {
+        name: a.name,
+        description: a.description,
+        icon: a.icon,
+        category: a.category,
+      },
+      create: {
+        key: a.key,
+        name: a.name,
+        description: a.description,
+        icon: a.icon,
+        category: a.category,
+      },
     });
   }
-  logger.info(`[achievementService] Achievement catalog seeded (${ACHIEVEMENT_CATALOG.length} entries).`);
+  logger.info(
+    `[achievementService] Achievement catalog seeded (${ACHIEVEMENT_CATALOG.length} entries).`,
+  );
 }
 
-/** Unlocks an achievement for a user, if they don't already have it. Silent no-op on a duplicate — @@unique([userId, achievementId]) is the actual guard. */
-export async function unlock(userId: number, key: AchievementKey, contestId?: number) {
+/**
+ * Unlocks an achievement for a user, if they don't already have it. A
+ * duplicate is the expected, silent case — @@unique([userId, achievementId])
+ * is the actual guard. Any other failure is logged, never swallowed, and
+ * never thrown: achievements are best-effort and must not undo settlement.
+ */
+export async function unlock(
+  userId: number,
+  key: AchievementKey,
+  contestId?: number,
+) {
   const achievement = await prisma.achievement.findUnique({ where: { key } });
   if (!achievement) {
-    logger.error(`[achievementService] Unknown achievement key "${key}" — did you forget to seed it?`);
+    logger.error(
+      `[achievementService] Unknown achievement key "${key}" — did you forget to seed it?`,
+    );
     return;
   }
-  await prisma.userAchievement
-    .create({ data: { userId, achievementId: achievement.id, contestId } })
-    .catch(() => {
-      // Already unlocked — expected, not an error.
+
+  try {
+    await prisma.userAchievement.create({
+      data: { userId, achievementId: achievement.id, contestId },
     });
+  } catch (err) {
+    const alreadyUnlocked =
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002";
+    if (!alreadyUnlocked) {
+      logger.error(
+        `[achievementService] Failed to unlock ${key} for user ${userId}: ${(err as Error).message}`,
+      );
+    }
+  }
 }
 
-/** Live check, called from contestSubmissionService.ts the instant an accepted submission comes in — see the file header for why this one doesn't wait for settlement. */
-export async function unlockFirstToSolve(userId: number, contestId: number) {
-  await unlock(userId, "FIRST_TO_SOLVE", contestId);
+/** Awards "First to Solve" to each user who submitted a problem's first accepted solution — called once, from settlement. */
+export async function unlockFirstToSolve(userIds: number[], contestId: number) {
+  for (const userId of new Set(userIds)) {
+    await unlock(userId, "FIRST_TO_SOLVE", contestId);
+  }
 }
 
 /**
  * Per-contest checks — run once per participant at settlement, from
  * data already gathered for that contest (rank, solved count, wrong
- * submissions). Called by contestLifecycleWorker.ts's handleEnd.
+ * submissions). Called by contestSettlementService.ts.
  */
 export async function checkPerContestAchievements(params: {
   userId: number;
@@ -82,7 +185,14 @@ export async function checkPerContestAchievements(params: {
   totalProblems: number;
   wrongSubmissionCount: number;
 }) {
-  const { userId, contestId, rank, solvedCount, totalProblems, wrongSubmissionCount } = params;
+  const {
+    userId,
+    contestId,
+    rank,
+    solvedCount,
+    totalProblems,
+    wrongSubmissionCount,
+  } = params;
 
   if (wrongSubmissionCount === 0 && solvedCount > 0) {
     await unlock(userId, "NO_WRONG_SUBMISSION", contestId);
@@ -105,12 +215,17 @@ export async function checkPerContestAchievements(params: {
  * settlement, same as the per-contest checks.
  */
 export async function checkCrossContestAchievements(userId: number) {
-  const totalPlayed = await prisma.contestParticipant.count({ where: { userId } });
+  const totalPlayed = await prisma.contestParticipant.count({
+    where: { userId },
+  });
   if (totalPlayed >= 25) {
     await unlock(userId, "TWENTYFIVE_CONTESTS");
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { contestRating: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { contestRating: true },
+  });
   if (user) {
     if (user.contestRating >= 1650) await unlock(userId, "REACHED_EXPERT");
     if (user.contestRating >= 1900) await unlock(userId, "REACHED_MASTER");
@@ -128,19 +243,12 @@ async function checkStreak(userId: number) {
   });
   if (recent.length < 5) return;
 
-  const sameType = recent.every((r) => r.contest.type === recent[0].contest.type);
+  const sameType = recent.every(
+    (r) => r.contest.type === recent[0].contest.type,
+  );
   if (sameType) {
     await unlock(userId, "FIVE_STREAK");
   }
-}
-
-/** Checked once per contest at settlement, across every participant — not per-user, since it needs to find whoever solved a given problem fastest contest-wide. Currently a placeholder for a future "Speed Demon" style badge; wired here so contestLifecycleWorker.ts has a single, stable call site to extend later. */
-export async function checkFastestSolver(contestId: number) {
-  // Intentionally a no-op for now — no FASTEST_SOLVER entry exists yet in
-  // ACHIEVEMENT_CATALOG. Left as an explicit call site (rather than
-  // omitted) so adding that badge later is a change to this function
-  // only, not a hunt through contestLifecycleWorker.ts.
-  void contestId;
 }
 
 /** Needs the pre-contest rating gap between the winner and the field average — an "upset" only means something relative to how big an underdog they were. */
