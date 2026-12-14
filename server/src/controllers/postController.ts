@@ -1,5 +1,6 @@
 import createHttpError from "http-errors";
 import prisma from "../configs/db.js";
+import { PUBLIC_PROBLEM } from "../utils/problemVisibility.js";
 import { getLatestSubmissionByUserId } from "../services/postService.js";
 import { getPostTemplate } from "../utils/postBaseFormat.js";
 import logger from "../configs/loggerConfig.js";
@@ -11,7 +12,6 @@ import cloudinary from "../services/uploadService.js";
 import { getIO } from "../configs/socketConfig.js";
 import { generateText, streamText } from "ai";
 import { google } from "@ai-sdk/google";
-
 
 export const fetchCommentTagsFromS3 = (req, res, next) => {};
 
@@ -39,7 +39,7 @@ export const uploadTagsToCloudinary = async (req, res) => {
         public_id: "post-tags",
         resource_type: "raw",
         overwrite: true,
-      }
+      },
     );
 
     res.status(200).json({
@@ -206,7 +206,7 @@ export const getMarkdownEditorBasePostFormat = async (req, res, next) => {
     if (!userId) {
       const baseTemplate = getPostTemplate(
         "Add you code here",
-        "Add language name here"
+        "Add language name here",
       );
       return res.status(200).json({
         message: "base post format generated successfully",
@@ -216,6 +216,7 @@ export const getMarkdownEditorBasePostFormat = async (req, res, next) => {
 
     const problem = await prisma.problem.findFirst({
       where: {
+        ...PUBLIC_PROBLEM,
         title: {
           equals: title,
           mode: "insensitive",
@@ -230,12 +231,12 @@ export const getMarkdownEditorBasePostFormat = async (req, res, next) => {
 
     const latestSubmission = await getLatestSubmissionByUserId(
       userId,
-      problem.id
+      problem.id,
     );
 
     const formattedPost = getPostTemplate(
       latestSubmission.code,
-      latestSubmission.language
+      latestSubmission.language,
     );
 
     res.status(200).json({
@@ -280,7 +281,7 @@ export const getDraftPostById = async (req, res, next) => {
 
     if (!draftPost) {
       throw createHttpError.NotFound(
-        "Draft post not found or you don't have permission to access it"
+        "Draft post not found or you don't have permission to access it",
       );
     }
 
@@ -317,7 +318,7 @@ export const updateDraftPost = async (req, res, next) => {
 
   if (!title || !content || typeof publish !== "boolean") {
     throw createHttpError.BadRequest(
-      "Missing required fields: title, content, or publish flag"
+      "Missing required fields: title, content, or publish flag",
     );
   }
 
@@ -333,7 +334,7 @@ export const updateDraftPost = async (req, res, next) => {
 
     if (!existingDraft) {
       throw createHttpError.NotFound(
-        "Draft post not found or you don't have permission to update it"
+        "Draft post not found or you don't have permission to update it",
       );
     }
 
@@ -398,13 +399,14 @@ export const createPost = async (req, res, next) => {
 
   if (!title || !content || !problemTitle || typeof isDraftPost !== "boolean") {
     throw createHttpError.BadRequest(
-      "missing required fields in createPost controller"
+      "missing required fields in createPost controller",
     );
   }
 
   try {
     const problem = await prisma.problem.findFirst({
       where: {
+        ...PUBLIC_PROBLEM,
         title: problemTitle,
       },
       select: { id: true },
@@ -447,13 +449,11 @@ export const createPost = async (req, res, next) => {
     } catch (cacheErr) {
       logger.error("Cache invalidation error in createPost", cacheErr);
     }
-    res
-      .status(201)
-      .json({
-        success: true,
-        message: "Post created successfully",
-        data: newPost,
-      });
+    res.status(201).json({
+      success: true,
+      message: "Post created successfully",
+      data: newPost,
+    });
   } catch (error) {
     next(error);
   }
@@ -472,7 +472,7 @@ export const getPosts = async (req, res, next) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title: problemTitle },
+      where: { title: problemTitle, ...PUBLIC_PROBLEM },
       select: { id: true },
     });
 
@@ -564,6 +564,7 @@ export const searchPosts = async (req, res, next) => {
           },
         ],
         isDraftPost: false,
+        problem: PUBLIC_PROBLEM,
       },
       orderBy: { createdAt: "desc" },
       ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
@@ -634,13 +635,13 @@ export const getDraftPosts = async (req, res, next) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title: problemTitle },
+      where: { title: problemTitle, ...PUBLIC_PROBLEM },
       select: { id: true },
     });
 
     if (!problem) {
       throw createHttpError.BadRequest(
-        "Unable to find problem for the requested problemTitle"
+        "Unable to find problem for the requested problemTitle",
       );
     }
 
@@ -674,7 +675,7 @@ export const getCombinedTags = async (req, res, next) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title: problemTitle },
+      where: { title: problemTitle, ...PUBLIC_PROBLEM },
       select: {
         id: true,
         tags: true,
@@ -916,7 +917,7 @@ export const manageDraftPost = async (req, res, next) => {
 
   if (!action || !["rename", "post", "delete"].includes(action)) {
     throw createHttpError.BadRequest(
-      "Please provide a valid action: rename, post, or delete"
+      "Please provide a valid action: rename, post, or delete",
     );
   }
 
@@ -932,7 +933,7 @@ export const manageDraftPost = async (req, res, next) => {
 
     if (!draftPost) {
       throw createHttpError.NotFound(
-        "Draft post not found or you don't have permission to modify it"
+        "Draft post not found or you don't have permission to modify it",
       );
     }
 
@@ -943,7 +944,7 @@ export const manageDraftPost = async (req, res, next) => {
       case "rename":
         if (!title || title.trim() === "") {
           throw createHttpError.BadRequest(
-            "Please provide a title for renaming"
+            "Please provide a title for renaming",
           );
         }
 
@@ -1052,7 +1053,7 @@ export const getPostById = async (req, res, next) => {
     // Calculate likes and dislikes
     const likes = post.postReactions.filter((r) => r.type === "like").length;
     const dislikes = post.postReactions.filter(
-      (r) => r.type === "dislike"
+      (r) => r.type === "dislike",
     ).length;
 
     // Get user's reaction if authenticated
@@ -1109,7 +1110,6 @@ export const generatePost = async (req, res, next) => {
     problemTitle && mode !== "write"
       ? `The post is specifically about the coding problem: "${problemTitle}". Make all examples and explanations relevant to this problem.`
       : "";
-
 
   let systemPrompt = `You are an expert technical writer for a competitive programming and software engineering platform.
  
@@ -1257,5 +1257,3 @@ RULES:
     next(error);
   }
 };
-
-
