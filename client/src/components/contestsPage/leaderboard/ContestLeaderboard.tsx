@@ -17,6 +17,7 @@ export default function ContestLeaderboard() {
     leaderboardRows,
     leaderboardTotal,
     leaderboardIsFrozen,
+    leaderboardIsSettled,
     leaderboardProblemLabels,
     fetchLeaderboard,
   } = useContestStore();
@@ -31,10 +32,29 @@ export default function ContestLeaderboard() {
   useEffect(() => {
     if (!activeContest) return;
     setPage(1);
-    const id = setTimeout(() => fetchLeaderboard(activeContest.id, 1, search), search ? 300 : 0);
+    const id = setTimeout(
+      () => fetchLeaderboard(activeContest.id, 1, search),
+      search ? 300 : 0,
+    );
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeContest?.id, search]);
+
+  const isFinalizing =
+    activeContest?.status === "ENDED" && !leaderboardIsSettled;
+
+  // While results are being finalized, quietly re-check until they land —
+  // only on the first page, so it never disturbs someone who has already
+  // scrolled further down.
+  useEffect(() => {
+    if (!activeContest || !isFinalizing || page !== 1) return;
+    const id = setInterval(
+      () => fetchLeaderboard(activeContest.id, 1, search),
+      10000,
+    );
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeContest?.id, isFinalizing, page, search]);
 
   const handleLoadMore = () => {
     if (!activeContest) return;
@@ -53,6 +73,7 @@ export default function ContestLeaderboard() {
         title={activeContest.title}
         total={leaderboardTotal}
         isFrozen={leaderboardIsFrozen}
+        isFinalizing={isFinalizing}
         search={search}
         onSearchChange={setSearch}
       />
