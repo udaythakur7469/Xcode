@@ -3,7 +3,11 @@ import createHttpError from "http-errors";
 import logger from "../configs/loggerConfig.js";
 import { getTitleForRating } from "../utils/titles.js";
 import { ACHIEVEMENT_CATALOG } from "../services/achievementService.js";
-import { ContestStatus } from "@prisma/client";
+import { ContestStatus, Prisma } from "@prisma/client";
+import { enqueueRankRefresh } from "../queues/contestRankQueue.js";
+import { clearChatLockCache } from "../services/contestChatGuard.js";
+import { getLeaderboardPage } from "../services/contestLeaderboardService.js";
+import { hasContestEnded, isRegistrationOpen, registrationClosesAt } from "../utils/contestRules.js";
 
 // ─── contestController ───────────────────────────────────────────────────
 // See CONTEST_SYSTEM_EXPLAINED.md §9 for what each endpoint is
@@ -119,6 +123,8 @@ export const getContestBySlug = async (req, res, next) => {
         ratingWeight: contest.ratingWeight,
         participantCount: contest._count.participants,
         isRegistered,
+        registrationClosesAt: registrationClosesAt(contest),
+        isSettled: contest.settledAt !== null,
       },
     });
   } catch (err) {
@@ -128,15 +134,29 @@ export const getContestBySlug = async (req, res, next) => {
 
 // ── Register for a contest ─────────────────────────────────────────────────
 // POST /api/contest/:id/register
+//
+// Open until a fixed window after the contest starts (see
+// REGISTRATION_CLOSE_AFTER_START_MINS) — and judged by the clock, not the
+// status column, so a late `end` job can't keep registration open.
 export const registerForContest = async (req, res, next) => {
   try {
     const contestId = parseInt(req.params.id);
     const userId = req.user.id ?? req.user.userId;
 
-    const contest = await prisma.contest.findUnique({ where: { id: contestId } });
+    const contest = await prisma.contest.findUnique({
+      where: { id: contestId },
+    });
     if (!contest) return next(createHttpError.NotFound("Contest not found"));
-    if (contest.status === "ENDED") {
-      return next(createHttpError.BadRequest("This contest has already ended"));
+
+    const now = new Date();
+    if (!isRegistrationOpen(contest, now)) {
+      return next(
+        createHttpError.BadRequest(
+          hasContestEnded(contest, now)
+            ? "This contest has already ended"
+            : "Registration for this contest has closed",
+        ),
+      );
     }
 
     const existing = await prisma.contestParticipant.findUnique({
@@ -146,7 +166,31 @@ export const registerForContest = async (req, res, next) => {
       return res.status(200).json({ message: "Already registered" });
     }
 
-    await prisma.contestParticipant.create({ data: { contestId, userId } });
+    try {
+      await prisma.contestParticipant.create({ data: { contestId, userId } });
+    } catch (err) {
+      // A double click: the other request won the unique constraint.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        return res.status(200).json({ message: "Already registered" });
+      }
+      throw err;
+    }
+
+    // Registering for a rated contest that is already running locks AI
+    // chat straight away rather than after the guard's cache expires, and
+    // gives the new participant a rank on the live board.
+    await clearChatLockCache(userId);
+    if (contest.status === "LIVE") {
+      await enqueueRankRefresh(contestId).catch((error) =>
+        logger.error(
+          `[contestController] Failed to queue rank refresh after registration: ${error.message}`,
+        ),
+      );
+    }
+
     res.status(201).json({ message: "Registered successfully" });
   } catch (err) {
     next(err);
@@ -163,14 +207,20 @@ export const getContestWorkspace = async (req, res, next) => {
     const [contest, participant] = await Promise.all([
       prisma.contest.findUnique({
         where: { id: contestId },
-        include: { problems: { include: { problem: true }, orderBy: { label: "asc" } } },
+        include: {
+          problems: { include: { problem: true }, orderBy: { label: "asc" } },
+        },
       }),
-      prisma.contestParticipant.findUnique({ where: { contestId_userId: { contestId, userId } } }),
+      prisma.contestParticipant.findUnique({
+        where: { contestId_userId: { contestId, userId } },
+      }),
     ]);
 
     if (!contest) return next(createHttpError.NotFound("Contest not found"));
     if (contest.status === "SCHEDULED") {
-      return next(createHttpError.BadRequest("This contest hasn't started yet"));
+      return next(
+        createHttpError.BadRequest("This contest hasn't started yet"),
+      );
     }
 
     // Registration is only required while the contest is LIVE — that's
@@ -178,7 +228,11 @@ export const getContestWorkspace = async (req, res, next) => {
     // it to practice, registered or not, since nothing they do there
     // affects scoring (see submitCode's contestContext logic — ENDED
     // submissions never get contest bookkeeping attached).
-    if (contest.status === "LIVE" && !participant) {
+    if (
+      contest.status === "LIVE" &&
+      !hasContestEnded(contest, new Date()) &&
+      !participant
+    ) {
       return next(createHttpError.Forbidden("Register for this contest first"));
     }
 
@@ -187,9 +241,13 @@ export const getContestWorkspace = async (req, res, next) => {
     // information about what's happening elsewhere on the frozen board.
     let displayParticipant = participant;
     if (contest.status === "LIVE" && contest.frozenStandings && participant) {
-      const snapshot = contest.frozenStandings as { userId: number; rank: number }[];
+      const snapshot = contest.frozenStandings as {
+        userId: number;
+        rank: number;
+      }[];
       const frozenRow = snapshot.find((s) => s.userId === participant.userId);
-      if (frozenRow) displayParticipant = { ...participant, rank: frozenRow.rank };
+      if (frozenRow)
+        displayParticipant = { ...participant, rank: frozenRow.rank };
     }
 
     // A practicing non-participant on an ENDED contest has no real
@@ -208,6 +266,8 @@ export const getContestWorkspace = async (req, res, next) => {
         startTime: contest.startTime,
         endTime: contest.endTime,
         status: contest.status,
+        rated: contest.rated,
+        isSettled: contest.settledAt !== null,
       },
       participant: responseParticipant,
       problems: contest.problems.map((cp) => ({
@@ -220,7 +280,7 @@ export const getContestWorkspace = async (req, res, next) => {
           description: cp.problem.description,
           constraints: cp.problem.constraints,
           difficulty: cp.problem.difficulty,
-          examples: undefined, // fetched separately via the normal problem-detail flow once selected, to keep this payload light
+          examples: undefined, // the workspace renders the statement itself; sample tests are run server-side
           baseCodes: undefined,
         },
       })),
@@ -232,115 +292,24 @@ export const getContestWorkspace = async (req, res, next) => {
 
 // ── Leaderboard ─────────────────────────────────────────────────────────────
 // GET /api/contest/leaderboard/:id?search=&page=
+//
+// Page building and caching live in contestLeaderboardService.ts; this
+// handler only loads the contest and hands it over.
 export const getContestLeaderboard = async (req, res, next) => {
   try {
     const contestId = parseInt(req.params.id);
     const search = (req.query.search as string) || "";
-    const page = parseInt(req.query.page as string) || 1;
-    const pageSize = 50;
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
 
     const contest = await prisma.contest.findUnique({
       where: { id: contestId },
-      include: { problems: { select: { label: true }, orderBy: { label: "asc" } } },
+      include: {
+        problems: { select: { label: true }, orderBy: { label: "asc" } },
+      },
     });
     if (!contest) return next(createHttpError.NotFound("Contest not found"));
 
-    const problemLabels = contest.problems.map((p) => p.label);
-    const isFrozen = contest.status === "LIVE" && contest.frozenStandings !== null;
-
-    if (isFrozen) {
-      const snapshot = contest.frozenStandings as {
-        userId: number;
-        rank: number;
-        solvedCount: number;
-        penaltyMins: number;
-        totalPoints: number;
-        solvedProblems: { label: string; submittedAtMins: number }[];
-      }[];
-
-      const userIds = snapshot.map((s) => s.userId);
-      const users = await prisma.user.findMany({
-        where: { id: { in: userIds } },
-        select: { id: true, name: true, contestRating: true },
-      });
-      const userById = new Map(users.map((u) => [u.id, u]));
-
-      let leaderboard = snapshot
-        .map((row) => {
-          const user = userById.get(row.userId);
-          return {
-            userId: row.userId,
-            name: user?.name ?? "Unknown",
-            rating: user?.contestRating ?? 1200,
-            title: getTitleForRating(user?.contestRating ?? 1200).name,
-            rank: row.rank,
-            solvedCount: row.solvedCount,
-            penaltyMins: row.penaltyMins,
-            totalPoints: row.totalPoints,
-            ratingDelta: null, // never known before settlement, frozen or not
-            solvedProblems: row.solvedProblems ?? [],
-          };
-        })
-        .sort((a, b) => a.rank - b.rank);
-
-      if (search) {
-        leaderboard = leaderboard.filter((r) => r.name.toLowerCase().includes(search.toLowerCase()));
-      }
-
-      const paged = leaderboard.slice((page - 1) * pageSize, page * pageSize);
-      return res.status(200).json({
-        leaderboard: paged,
-        total: leaderboard.length,
-        page,
-        pageSize,
-        isFrozen: true,
-        problemLabels,
-      });
-    }
-
-    const where = {
-      contestId,
-      ...(search ? { user: { name: { contains: search, mode: "insensitive" as const } } } : {}),
-    };
-
-    const [rows, total] = await Promise.all([
-      prisma.contestParticipant.findMany({
-        where,
-        orderBy: [{ totalPoints: "desc" }, { penaltyMins: "asc" }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        include: { user: { select: { id: true, name: true, contestRating: true } } },
-      }),
-      prisma.contestParticipant.count({ where }),
-    ]);
-
-    // One query for every solved-problem row across this page, rather
-    // than N+1 per participant.
-    const accepts = await prisma.contestSubmission.findMany({
-      where: { contestId, isFirstAccept: true, userId: { in: rows.map((r) => r.userId) } },
-      select: { userId: true, submittedAtMins: true, contestProblem: { select: { label: true } } },
-    });
-    const solvedByUser = new Map<number, { label: string; submittedAtMins: number }[]>();
-    for (const a of accepts) {
-      const list = solvedByUser.get(a.userId) ?? [];
-      list.push({ label: a.contestProblem.label, submittedAtMins: a.submittedAtMins });
-      solvedByUser.set(a.userId, list);
-    }
-
-    const leaderboard = rows.map((row) => ({
-      userId: row.userId,
-      name: row.user.name ?? "Unknown",
-      rating: row.user.contestRating,
-      title: getTitleForRating(row.user.contestRating).name,
-      rank: row.rank,
-      solvedCount: row.solvedCount,
-      penaltyMins: row.penaltyMins,
-      totalPoints: row.totalPoints,
-      ratingDelta: row.ratingDelta,
-      solvedProblems: solvedByUser.get(row.userId) ?? [],
-    }));
-
-    res.status(200).json({ leaderboard, total, page, pageSize, isFrozen: false, problemLabels });
+    res.status(200).json(await getLeaderboardPage(contest, search, page));
   } catch (err) {
     next(err);
   }
