@@ -19,6 +19,8 @@ const statsWorker = new Worker<StatsJobData>(
       memoryInMegabytes,
       testCasesPassed,
       totalTestCases,
+      idempotencyKey,
+      receivedAt,
       contestId,
       contestProblemId,
     } = job.data;
@@ -38,6 +40,7 @@ const statsWorker = new Worker<StatsJobData>(
       memoryInMegabytes,
       testCasesPassed,
       totalTestCases,
+      idempotencyKey,
     );
 
     // Contest bookkeeping is deliberately a branch tacked onto the end of
@@ -52,7 +55,11 @@ const statsWorker = new Worker<StatsJobData>(
         contestId,
         contestProblemId,
         isAccepted: submissionStatus === "accepted",
-        submittedAt: submission.createdAt,
+        // The moment the request reached the server, not the moment this
+        // job ran — queue lag must never move a penalty or the cutoff.
+        // Jobs queued by an older build carry no receivedAt; those fall
+        // back to the row's own creation time, which is what they used.
+        submittedAt: receivedAt ? new Date(receivedAt) : submission.createdAt,
       });
     }
 
