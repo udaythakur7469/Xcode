@@ -1,7 +1,8 @@
 import prisma from "../configs/db.js";
 import logger from "../configs/loggerConfig.js";
-import { getIO } from "../configs/socketConfig.js";
-import { unlockFirstToSolve } from "./achievementService.js";
+import { enqueueRankRefresh } from "../queues/contestRankQueue.js";
+import { minutesSinceStart } from "../utils/contestRules.js";
+import { recomputeParticipantStanding } from "./contestStandingsService.js";
 
 // ─── contestSubmissionService ────────────────────────────────────────────
 //
@@ -12,12 +13,16 @@ import { unlockFirstToSolve } from "./achievementService.js";
 // contests; only this one extra step does. See
 // CONTEST_SYSTEM_EXPLAINED.md §9 and §12.
 //
-// Ranking convention: total points descending, then penalty time
-// ascending. Penalty time per solved problem = (minutes from contest
-// start to the accepted submission) + (10 min per wrong submission before
-// that AC). Unsolved problems contribute nothing — see §6 for why.
-
-const WRONG_SUBMISSION_PENALTY_MINS = 10;
+// Everything here is safe to run twice. The ContestSubmission row is an
+// upsert on its unique submissionId, and the participant's standing is
+// then REBUILT from all of their rows (contestStandingsService.ts) rather
+// than incremented — so a retried stats job, a reordered job, or two jobs
+// for the same user at once all converge on the same standing.
+//
+// "First to solve" is deliberately not decided here: whoever's job
+// finishes first is not necessarily whoever submitted first. Settlement
+// decides it from the exact submission timestamps — see
+// contestSettlementService.ts.
 
 export interface RecordContestSubmissionParams {
   submissionId: number;
@@ -25,16 +30,28 @@ export interface RecordContestSubmissionParams {
   contestId: number;
   contestProblemId: number;
   isAccepted: boolean;
+  // When the submit request reached the server — NOT when this job ran.
   submittedAt: Date;
 }
 
-export async function recordContestSubmission(params: RecordContestSubmissionParams) {
-  const { submissionId, userId, contestId, contestProblemId, isAccepted, submittedAt } = params;
+export async function recordContestSubmission(
+  params: RecordContestSubmissionParams,
+) {
+  const {
+    submissionId,
+    userId,
+    contestId,
+    contestProblemId,
+    isAccepted,
+    submittedAt,
+  } = params;
 
   const [contest, contestProblem, participant] = await Promise.all([
     prisma.contest.findUnique({ where: { id: contestId } }),
     prisma.contestProblem.findUnique({ where: { id: contestProblemId } }),
-    prisma.contestParticipant.findUnique({ where: { contestId_userId: { contestId, userId } } }),
+    prisma.contestParticipant.findUnique({
+      where: { contestId_userId: { contestId, userId } },
+    }),
   ]);
 
   if (!contest || !contestProblem || !participant) {
@@ -44,127 +61,31 @@ export async function recordContestSubmission(params: RecordContestSubmissionPar
     return;
   }
 
-  const submittedAtMins = Math.max(
-    0,
-    Math.round((submittedAt.getTime() - contest.startTime.getTime()) / 60000),
-  );
+  // Defence in depth — submitCode already refuses anything outside the
+  // contest window, but the worker is the last step before points move.
+  if (submittedAt < contest.startTime || submittedAt >= contest.endTime) {
+    logger.warn(
+      `[contestSubmissionService] Submission ${submissionId} falls outside contest ${contestId}'s window — not scored.`,
+    );
+    return;
+  }
 
-  // First accept, contest-wide, for this problem — checked here so it's
-  // race-safe against the DB rather than relying on the fast synchronous
-  // check in submissionController.ts (that one's just for instant UI
-  // feedback — this is the write that actually counts).
-  const existingAccept = isAccepted
-    ? await prisma.contestSubmission.findFirst({
-        where: { contestId, contestProblemId, isFirstAccept: true },
-      })
-    : null;
-  const isFirstAccept = isAccepted && !existingAccept;
-
-  await prisma.contestSubmission.create({
-    data: {
+  await prisma.contestSubmission.upsert({
+    where: { submissionId },
+    create: {
       contestId,
       contestProblemId,
       userId,
       submissionId,
-      submittedAtMins,
+      submittedAtMins: minutesSinceStart(contest.startTime, submittedAt),
       isAccepted,
-      isFirstAccept,
+      submittedAt,
     },
+    update: {},
   });
 
-  if (isFirstAccept) {
-    await unlockFirstToSolve(userId, contestId);
-  }
-
-  if (isAccepted) {
-    await applyAcceptedSolve({ contestId, contestProblemId, userId, submittedAtMins, points: contestProblem.points });
-  } else {
-    // A wrong submission still needs to be visible to the eventual
-    // penalty calculation for this problem, once (if) it's solved —
-    // handled by countWrongSubmissionsBefore() at solve time, so no
-    // participant-row update happens here.
-  }
-
-  await recomputeRanksAndBroadcast(contestId);
-}
-
-async function applyAcceptedSolve(params: {
-  contestId: number;
-  contestProblemId: number;
-  userId: number;
-  submittedAtMins: number;
-  points: number;
-}) {
-  const { contestId, contestProblemId, userId, submittedAtMins, points } = params;
-
-  // Already solved this problem in this contest — later submit attempts
-  // are practice against your own solve, not additional scoring.
-  const alreadySolved = await prisma.contestSubmission.findFirst({
-    where: { contestId, contestProblemId, userId, isAccepted: true, submittedAtMins: { lt: submittedAtMins } },
-  });
-  if (alreadySolved) return;
-
-  const wrongBefore = await prisma.contestSubmission.count({
-    where: { contestId, contestProblemId, userId, isAccepted: false },
-  });
-  const penaltyForThisProblem = submittedAtMins + wrongBefore * WRONG_SUBMISSION_PENALTY_MINS;
-
-  await prisma.contestParticipant.update({
-    where: { contestId_userId: { contestId, userId } },
-    data: {
-      solvedCount: { increment: 1 },
-      totalPoints: { increment: points },
-      penaltyMins: { increment: penaltyForThisProblem },
-    },
-  });
-}
-
-/**
- * Recomputes every participant's rank from current totals and broadcasts
- * the change to the contest's socket room — but only while the contest is
- * LIVE and not currently frozen. During the frozen window this function
- * still updates the underlying rank column (the true standings keep
- * computing live behind the scenes — only the leaderboard endpoint's
- * *display* is frozen, see contestController.ts), it just stops
- * broadcasting, since pushing a live delta to the room during a freeze
- * would leak exactly what freezing is meant to hide. See
- * CONTEST_SYSTEM_EXPLAINED.md §5 and §10.
- */
-async function recomputeRanksAndBroadcast(contestId: number) {
-  const contest = await prisma.contest.findUnique({ where: { id: contestId } });
-  if (!contest) return;
-
-  const participants = await prisma.contestParticipant.findMany({
-    where: { contestId },
-    orderBy: [{ totalPoints: "desc" }, { penaltyMins: "asc" }],
-  });
-
-  await Promise.all(
-    participants.map((p, i) =>
-      prisma.contestParticipant.update({ where: { id: p.id }, data: { rank: i + 1 } }),
-    ),
-  );
-
-  const isFrozen = contest.status === "LIVE" && contest.frozenStandings !== null;
-  if (isFrozen) return;
-
-  try {
-    getIO()
-      .to(`contest:${contestId}`)
-      .emit("contest:leaderboard:update", {
-        contestId,
-        standings: participants.map((p, i) => ({
-          userId: p.userId,
-          rank: i + 1,
-          solvedCount: p.solvedCount,
-          penaltyMins: p.penaltyMins,
-          totalPoints: p.totalPoints,
-        })),
-      });
-  } catch (err) {
-    // getIO() throws if socket.io hasn't initialized yet (e.g. in a
-    // one-off script context) — bookkeeping itself already succeeded
-    // above, so this is a broadcast miss, not a data-loss bug.
-    logger.error("[contestSubmissionService] Failed to broadcast leaderboard update:", err);
+  const standingChanged = await recomputeParticipantStanding(contestId, userId);
+  if (standingChanged) {
+    await enqueueRankRefresh(contestId);
   }
 }
