@@ -7,6 +7,7 @@
 // Problem title or postId extracted by generalIntentRouter is used to scope the query.
 
 import prisma from "../../configs/db.js";
+import { PUBLIC_PROBLEM } from "../../utils/problemVisibility.js";
 import logger from "../../configs/loggerConfig.js";
 import type { GeneralTopLevelIntent } from "./generalIntentRouter.js";
 
@@ -76,7 +77,10 @@ async function fetchProblemPosts(
 
   if (!problemId && extractedProblemTitle) {
     const problem = await prisma.problem.findFirst({
-      where: { title: { contains: extractedProblemTitle, mode: "insensitive" } },
+      where: {
+        ...PUBLIC_PROBLEM,
+        title: { contains: extractedProblemTitle, mode: "insensitive" },
+      },
       select: { id: true, title: true },
     });
     if (problem) problemId = problem.id;
@@ -107,7 +111,7 @@ async function fetchProblemPosts(
   });
 
   const problem = await prisma.problem.findUnique({
-    where: { id: problemId },
+    where: { id: problemId, ...PUBLIC_PROBLEM },
     select: { title: true },
   });
 
@@ -186,7 +190,10 @@ async function fetchTestCases(
 
   if (!problemId && extractedProblemTitle) {
     const problem = await prisma.problem.findFirst({
-      where: { title: { contains: extractedProblemTitle, mode: "insensitive" } },
+      where: {
+        ...PUBLIC_PROBLEM,
+        title: { contains: extractedProblemTitle, mode: "insensitive" },
+      },
       select: { id: true },
     });
     if (problem) problemId = problem.id;
@@ -202,7 +209,7 @@ async function fetchTestCases(
   }
 
   const problem = await prisma.problem.findUnique({
-    where: { id: problemId },
+    where: { id: problemId, ...PUBLIC_PROBLEM },
     select: {
       title: true,
       examples: {
@@ -249,7 +256,10 @@ async function fetchProblemStats(
 
   if (!problemId && extractedProblemTitle) {
     const problem = await prisma.problem.findFirst({
-      where: { title: { contains: extractedProblemTitle, mode: "insensitive" } },
+      where: {
+        ...PUBLIC_PROBLEM,
+        title: { contains: extractedProblemTitle, mode: "insensitive" },
+      },
       select: { id: true },
     });
     if (problem) problemId = problem.id;
