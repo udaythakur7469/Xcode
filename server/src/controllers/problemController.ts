@@ -1,4 +1,5 @@
 import prisma from "../configs/db.js";
+import { PUBLIC_PROBLEM } from "../utils/problemVisibility.js";
 import createHttpError from "http-errors";
 import logger from "../configs/loggerConfig.js";
 import { generateText } from "ai";
@@ -94,6 +95,9 @@ export const getProblems = async (req, res, next) => {
       };
     }
 
+    // Problems of a running contest are CONTEST_ONLY — never in the public bank.
+    Object.assign(whereClause, PUBLIC_PROBLEM);
+
     const problems = await prisma.problem.findMany({
       where: whereClause,
       skip,
@@ -124,6 +128,7 @@ export const getProblems = async (req, res, next) => {
       solved: solvedProblemIds.has(problem.id),
     }));
 
+    // whereClause already carries PUBLIC_PROBLEM (assigned above the findMany).
     const totalProblems = await prisma.problem.count({ where: whereClause });
 
     res.status(200).json({
@@ -151,6 +156,7 @@ export const searchProblems = async (req, res, next) => {
   try {
     const problems = await prisma.problem.findMany({
       where: {
+        ...PUBLIC_PROBLEM,
         OR: [
           { title: { contains: query as string, mode: "insensitive" } },
           { tags: { hasSome: [query as string] } },
@@ -177,7 +183,7 @@ export const getProblemByTitle = async (req, res, next) => {
   try {
     // Fetch the problem by title
     const problem = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...PUBLIC_PROBLEM },
       include: {
         examples: true,
         testCases: true,
@@ -228,7 +234,7 @@ export const getProblemStats = async (req, res, next) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...PUBLIC_PROBLEM },
       select: { id: true },
     });
 
@@ -486,6 +492,7 @@ export const addHints = async (req, res, next) => {
 
   try {
     // Check if the problem exists
+    // visibility-check: skip (authoring endpoint — must reach any problem)
     const problemExists = await prisma.problem.findUnique({
       where: { id: problemId },
     });
@@ -612,7 +619,7 @@ export const getEditorialByProblemTitle = async (req, res, next) => {
   try {
     // Step 1: Find the problem by title to get its ID and title
     const problem = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...PUBLIC_PROBLEM },
       select: { id: true, title: true }, // Fetch both ID and title
     });
 
@@ -665,7 +672,7 @@ export const problemReaction = async (req, res, next) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...PUBLIC_PROBLEM },
       select: { id: true, title: true },
     });
 
@@ -775,7 +782,7 @@ export const getProblemReactions = async (req, res, next) => {
   try {
     // Find the problem by title
     const problem = await prisma.problem.findFirst({
-      where: { title },
+      where: { title, ...PUBLIC_PROBLEM },
       select: { id: true },
     });
     if (!problem) {
@@ -853,6 +860,7 @@ export const addTestCases = async (req, res, next) => {
     }
 
     // Check if the referenced problem exists
+    // visibility-check: skip (authoring endpoint — must reach any problem)
     const problemExists = await prisma.problem.findUnique({
       where: { id: problemId },
     });
@@ -901,6 +909,7 @@ export const getTestCases = async (req, res, next) => {
     const problem = await prisma.problem.findFirst({
       where: {
         title: title,
+        ...PUBLIC_PROBLEM,
       },
       select: { id: true },
     });
@@ -949,7 +958,7 @@ export const generateHints = async (req: any, res: any, next: any) => {
     // ── Resolve problemId ──────────────────────────────────────────────────
 
     const problem = await prisma.problem.findFirst({
-      where: { title: problemTitle },
+      where: { title: problemTitle, ...PUBLIC_PROBLEM },
       select: { id: true },
     });
 
@@ -1077,7 +1086,7 @@ export const updateHintUnlock = async (req: any, res: any, next: any) => {
 
   try {
     const problem = await prisma.problem.findFirst({
-      where: { title: problemTitle },
+      where: { title: problemTitle, ...PUBLIC_PROBLEM },
       select: { id: true },
     });
 
@@ -1353,7 +1362,7 @@ export const createProblem = async (req, res, next) => {
 
 export const getRandomProblem = async (req, res, next) => {
   try {
-    const totalProblems = await prisma.problem.count();
+    const totalProblems = await prisma.problem.count({ where: PUBLIC_PROBLEM });
 
     if (totalProblems === 0) {
       throw createHttpError(404, "No problems available");
@@ -1362,6 +1371,7 @@ export const getRandomProblem = async (req, res, next) => {
     const randomSkip = Math.floor(Math.random() * totalProblems);
 
     const [randomProblem] = await prisma.problem.findMany({
+      where: PUBLIC_PROBLEM,
       skip: randomSkip,
       take: 1,
       select: {
