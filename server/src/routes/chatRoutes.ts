@@ -19,13 +19,16 @@ import {
 import { searchMessages } from "../controllers/searchController.js";
 import { authMiddleware } from "../middlewares/authMiddleware.js";
 import { readLimiter } from "../middlewares/rateLimiter.js";
+import { contestChatGuard } from "../middlewares/contestChatGuard.js";
 
 const router = express.Router();
 
 // ── Existing routes (unchanged) ──────────────────────────────────────────────
 router.route("/createChat").post(optionalAuthMiddleware, createChat);
 router.route("/deleteChat").delete(optionalAuthMiddleware, deleteChat);
-router.route("/sendMessage").post(optionalAuthMiddleware, sendMessage);
+router
+  .route("/sendMessage")
+  .post(optionalAuthMiddleware, contestChatGuard, sendMessage);
 router.route("/getMessages").get(optionalAuthMiddleware, getMessages);
 router.route("/getUserChats").get(optionalAuthMiddleware, getChats);
 router.route("/abortMessage").post(optionalAuthMiddleware, abortMessage);
@@ -35,7 +38,7 @@ router.route("/message/:messageId").get(optionalAuthMiddleware, getMessageById);
 
 // POST /chat/branch
 // Creates a new branch (edit or regenerate). Replaces the old regenerate: true path.
-router.route("/branch").post(optionalAuthMiddleware, createBranch);
+router.route("/branch").post(optionalAuthMiddleware, contestChatGuard, createBranch);
 
 // PATCH /chat/activePath
 // Persists the active path when the user navigates between branches.
