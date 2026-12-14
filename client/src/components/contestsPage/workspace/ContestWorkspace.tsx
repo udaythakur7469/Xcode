@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { useContestStore } from "@/features/contestStore";
 import { useSubmissionStore } from "@/features/submissionStore";
-import { useUserStore } from "@/features/userStore";
 import ProblemRail from "./ProblemRail";
 import WorkspaceNavbar from "./WorkspaceNavbar";
 import ContestCodeEditor from "./ContestCodeEditor";
@@ -14,6 +13,18 @@ import { useWorkspaceTimer } from "./useWorkspaceTimer";
 import { useWorkspaceLiveRank } from "./useWorkspaceLiveRank";
 
 const DEFAULT_LANGUAGE = "cpp";
+
+// A request the server refused outright (contest ended, cooldown, not
+// registered…) comes back as { error, code } rather than a judge result.
+function contestRejection(
+  result: unknown,
+): { code: string; error: string } | null {
+  if (!result || typeof result !== "object") return null;
+  const { code, error } = result as { code?: unknown; error?: unknown };
+  return typeof code === "string" && typeof error === "string"
+    ? { code, error }
+    : null;
+}
 
 function draftKey(contestId: number, label: string, language: string) {
   return `xcode_contest_draft:${contestId}:${label}:${language}`;
@@ -24,9 +35,16 @@ export default function ContestWorkspace() {
   const params = useParams();
   const slug = params.slug as string;
 
-  const { activeContest, workspace, fetchContestBySlug, fetchWorkspace } = useContestStore();
-  const { runCode, submitCode, isRunningCode, isSubmittingCode, submitCodeResult, runCodeResult } = useSubmissionStore();
-  const { userData } = useUserStore();
+  const { activeContest, workspace, fetchContestBySlug, fetchWorkspace } =
+    useContestStore();
+  const {
+    runCode,
+    submitCode,
+    isRunningCode,
+    isSubmittingCode,
+    submitCodeResult,
+    runCodeResult,
+  } = useSubmissionStore();
 
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -34,8 +52,12 @@ export default function ContestWorkspace() {
   const [solved] = useState<Set<string>>(new Set());
   const [attempted, setAttempted] = useState<Set<string>>(new Set());
   const [firstToSolve, setFirstToSolve] = useState<Set<string>>(new Set());
+  // Set when the user picks "Continue in practice mode" on the ended screen.
+  const [choseToPractice, setChoseToPractice] = useState(false);
 
-  const { timerLabel, contestJustEnded, markEnded } = useWorkspaceTimer(workspace?.contest.endTime);
+  const { timerLabel, contestJustEnded, markEnded } = useWorkspaceTimer(
+    workspace?.contest.endTime,
+  );
 
   // Distinguishes "the contest ended while I was sitting in this
   // workspace" (wasLiveOnLoad — should still show the dramatic
@@ -51,18 +73,27 @@ export default function ContestWorkspace() {
     }
   }, [workspace, wasLiveOnLoad]);
 
-  const practiceMode = workspace?.contest.status === "ENDED" && !wasLiveOnLoad;
-  const showEndedOverlay = contestJustEnded && wasLiveOnLoad === true;
+  // Over by the clock OR by the server's status — either one means no more
+  // scored submissions. Practice is "over, and either I arrived after the
+  // end or I chose to stay on after it".
+  const contestIsOver =
+    contestJustEnded || workspace?.contest.status === "ENDED";
+  const practiceMode = contestIsOver && (!wasLiveOnLoad || choseToPractice);
+  const showEndedOverlay =
+    contestJustEnded && wasLiveOnLoad === true && !choseToPractice;
 
   const liveRank = useWorkspaceLiveRank(
     workspace?.contest.id,
-    userData?.id,
     {
       rank: workspace?.participant.rank ?? null,
       solvedCount: workspace?.participant.solvedCount ?? 0,
       penaltyMins: workspace?.participant.penaltyMins ?? 0,
     },
     markEnded,
+    // Ratings just became final — reload so the "finalizing" state clears.
+    () => {
+      if (workspace) fetchWorkspace(workspace.contest.id);
+    },
   );
 
   useEffect(() => {
@@ -94,37 +125,45 @@ export default function ContestWorkspace() {
   const handleCodeChange = (value: string) => {
     setCode(value);
     if (selectedProblem && workspace) {
-      localStorage.setItem(draftKey(workspace.contest.id, selectedProblem.label, language), value);
+      localStorage.setItem(
+        draftKey(workspace.contest.id, selectedProblem.label, language),
+        value,
+      );
     }
   };
 
-  // Auto-return to the lobby a few seconds after the contest ends — only
-  // when it ended live, during this session. Opening an already-ended
-  // contest (practice mode) should never auto-redirect.
-  useEffect(() => {
-    if (!showEndedOverlay) return;
-    const id = setTimeout(() => router.push(`/contests/${slug}`), 6000);
-    return () => clearTimeout(id);
-  }, [showEndedOverlay, router, slug]);
+  // The ended overlay owns what happens next after a live ending — leaderboard
+  // after a short countdown, or practice / the contest page if the user
+  // chooses. Opening an already-ended contest (practice mode) never shows it.
 
   const runCodeHandler = async () => {
     if (!selectedProblem || !activeContest || showEndedOverlay) return;
-    await runCode(language, code, selectedProblem.problem.title);
+    // The contest context lets the server reach the (hidden) contest problem.
+    await runCode(language, code, selectedProblem.problem.title, {
+      contestId: activeContest.id,
+      contestProblemId: selectedProblem.id,
+    });
   };
 
   const submitCodeHandler = async () => {
     if (!selectedProblem || !activeContest || showEndedOverlay) return;
-    await submitCode(
-      language,
-      code,
-      selectedProblem.problem.title,
-      activeContest.status === "LIVE"
-        ? { contestId: activeContest.id, contestProblemId: selectedProblem.id }
-        : undefined,
-    );
-    setAttempted((prev) => new Set(prev).add(selectedProblem.label));
+    await submitCode(language, code, selectedProblem.problem.title, {
+      contestId: activeContest.id,
+      contestProblemId: selectedProblem.id,
+      mode: contestIsOver ? "practice" : "contest",
+    });
 
     const result = useSubmissionStore.getState().submitCodeResult;
+
+    // The server's clock is the authority. If it refused because the
+    // contest has ended (this tab's clock was a little behind), switch to
+    // the ended state instead of leaving a confusing error on screen.
+    if (contestRejection(result)?.code === "CONTEST_ENDED") {
+      markEnded();
+      return;
+    }
+
+    setAttempted((prev) => new Set(prev).add(selectedProblem.label));
     if (result && "isFirstAccept" in result && result.isFirstAccept) {
       setFirstToSolve((prev) => new Set(prev).add(selectedProblem.label));
     }
@@ -134,12 +173,25 @@ export default function ContestWorkspace() {
   };
 
   if (!workspace || !activeContest) {
-    return <div className="h-screen flex items-center justify-center text-muted-foreground">Loading workspace…</div>;
+    return (
+      <div className="h-screen flex items-center justify-center text-muted-foreground">
+        Loading workspace…
+      </div>
+    );
   }
+
+  const rejection = contestRejection(submitCodeResult);
 
   return (
     <div className="h-screen flex flex-col">
-      {showEndedOverlay && <ContestEndedOverlay />}
+      {showEndedOverlay && (
+        <ContestEndedOverlay
+          isSettled={workspace.contest.isSettled}
+          onViewLeaderboard={() => router.push(`/contests/${slug}/leaderboard`)}
+          onPractice={() => setChoseToPractice(true)}
+          onBackToContest={() => router.push(`/contests/${slug}`)}
+        />
+      )}
       <WorkspaceNavbar
         rank={liveRank.rank}
         solvedCount={liveRank.solvedCount}
@@ -174,7 +226,9 @@ export default function ContestWorkspace() {
                     <span className="w-7 h-7 rounded-md bg-muted flex items-center justify-center font-mono text-xs font-bold">
                       {selectedProblem.label}
                     </span>
-                    <h2 className="text-lg font-semibold">{selectedProblem.problem.title}</h2>
+                    <h2 className="text-lg font-semibold">
+                      {selectedProblem.problem.title}
+                    </h2>
                     <span className="text-xs font-mono text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded">
                       {selectedProblem.points} pts
                     </span>
@@ -184,7 +238,9 @@ export default function ContestWorkspace() {
                   </p>
                   {selectedProblem.problem.constraints.length > 0 && (
                     <div className="mt-4">
-                      <div className="text-xs font-semibold uppercase text-muted-foreground mb-1">Constraints</div>
+                      <div className="text-xs font-semibold uppercase text-muted-foreground mb-1">
+                        Constraints
+                      </div>
                       <ul className="text-xs text-muted-foreground list-disc list-inside space-y-0.5">
                         {selectedProblem.problem.constraints.map((c, i) => (
                           <li key={i}>{c}</li>
@@ -200,14 +256,27 @@ export default function ContestWorkspace() {
           <ResizablePanel defaultSize={55} minSize={30}>
             <div className="h-full flex flex-col">
               <div className="flex-1 min-h-0">
-                <ContestCodeEditor code={code} onChange={handleCodeChange} language={language} />
+                <ContestCodeEditor
+                  code={code}
+                  onChange={handleCodeChange}
+                  language={language}
+                />
               </div>
               {(submitCodeResult || runCodeResult) && (
                 <div className="border-t p-3 text-xs font-mono max-h-40 overflow-y-auto">
-                  {submitCodeResult && "success" in submitCodeResult && submitCodeResult.success ? (
-                    <div className="text-emerald-500">✓ Accepted — {submitCodeResult.testCasesPassed}/{submitCodeResult.totalTestCases} test cases passed</div>
+                  {submitCodeResult &&
+                  "success" in submitCodeResult &&
+                  submitCodeResult.success ? (
+                    <div className="text-emerald-500">
+                      ✓ Accepted — {submitCodeResult.testCasesPassed}/
+                      {submitCodeResult.totalTestCases} test cases passed
+                    </div>
                   ) : submitCodeResult && "message" in submitCodeResult ? (
-                    <div className="text-destructive">{submitCodeResult.message}</div>
+                    <div className="text-destructive">
+                      {submitCodeResult.message}
+                    </div>
+                  ) : rejection ? (
+                    <div className="text-amber-500">{rejection.error}</div>
                   ) : null}
                 </div>
               )}
