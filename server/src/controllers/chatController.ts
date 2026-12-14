@@ -1,4 +1,5 @@
 import prisma from "../configs/db.js";
+import { PUBLIC_PROBLEM } from "../utils/problemVisibility.js";
 import logger from "../configs/loggerConfig.js";
 import createHttpError from "http-errors";
 import { generateAIResponse } from "../services/rag/aiService.js";
@@ -296,7 +297,10 @@ export const sendMessage = async (req, res, next) => {
 
     if (problemTitle) {
       const foundProblem = await prisma.problem.findFirst({
-        where: { title: { contains: problemTitle, mode: "insensitive" } },
+        where: {
+          ...PUBLIC_PROBLEM,
+          title: { contains: problemTitle, mode: "insensitive" },
+        },
         select: {
           id: true,
           solved: true,
@@ -320,8 +324,8 @@ export const sendMessage = async (req, res, next) => {
       problemTitle,
       problemId,
       userSolved,
-      activePath: newActivePath, 
-      isBranch: false, 
+      activePath: newActivePath,
+      isBranch: false,
     });
   } catch (error) {
     logger.error("error in sendMessage controller", error);
@@ -459,7 +463,10 @@ export const createBranch = async (req, res, next) => {
       // Reset denial style to NEUTRAL on branch creation (branch = fresh start)
       if (problemTitle) {
         const prob = await prisma.problem.findFirst({
-          where: { title: { contains: problemTitle, mode: "insensitive" } },
+          where: {
+            ...PUBLIC_PROBLEM,
+            title: { contains: problemTitle, mode: "insensitive" },
+          },
           select: { id: true },
         });
         if (prob) {
@@ -544,20 +551,29 @@ export const createBranch = async (req, res, next) => {
       });
 
       // Reset denial style to NEUTRAL on regenerate (fresh attempt)
-      if (problemTitle) {
-        const prob = await prisma.problem.findFirst({
-          where: { title: { contains: problemTitle, mode: "insensitive" } },
-          select: { id: true },
-        });
-        if (prob) {
-          resetRefusalStateForBranch(userId, prob.id, sourceMessageId).catch(
-            (err) =>
-              logger.error("createBranch: resetRefusalStateForBranch failed", {
-                err,
-              }),
-          );
-        }
-      }
+            if (problemTitle) {
+              const prob = await prisma.problem.findFirst({
+                where: {
+                  ...PUBLIC_PROBLEM,
+                  title: { contains: problemTitle, mode: "insensitive" },
+                },
+                select: { id: true },
+              });
+              if (prob) {
+                resetRefusalStateForBranch(
+                  userId,
+                  prob.id,
+                  sourceMessageId,
+                ).catch((err) =>
+                  logger.error(
+                    "createBranch: resetRefusalStateForBranch failed",
+                    {
+                      err,
+                    },
+                  ),
+                );
+              }
+            }
 
       // Inherit parent branch's summary into new branch leaf
       inheritSummaryForBranch(chatId, sourceMessageId, aiPlaceholder.id).catch(
@@ -899,8 +915,8 @@ function generateAsync({
   problemTitle?: string;
   problemId?: number;
   userSolved?: boolean;
-  activePath: string[]; 
-  isBranch?: boolean; 
+  activePath: string[];
+  isBranch?: boolean;
 }) {
   (async () => {
     try {
@@ -928,7 +944,7 @@ function generateAsync({
         lastMessageModel,
         userId,
         problemTitle,
-        activePath, 
+        activePath,
         isBranch,
       });
 
@@ -1252,7 +1268,6 @@ export const forkSharedChat = async (req: any, res: any, next: any) => {
   }
 };
 
-
 const client = new MailtrapClient({
   token: process.env.MAILTRAP_TOKEN!,
   testInboxId: Number(process.env.MAILTRAP_INBOX_ID),
@@ -1265,7 +1280,11 @@ interface SendChatEmailBody {
   chatTitle?: string | null;
 }
 
-export const sendChatEmail = async (req: any, res: any, next: any): Promise<void> => {
+export const sendChatEmail = async (
+  req: any,
+  res: any,
+  next: any,
+): Promise<void> => {
   const { recipientEmail, shareUrl, chatTitle } = req.body as SendChatEmailBody;
 
   if (!recipientEmail || !shareUrl) {
