@@ -96,6 +96,21 @@ export interface RunCodeError {
 
 export type RunCodeResponse = RunCodeSuccess | RunCodeError | NetworkError;
 
+// ─── contest context types ────────────────────────────────────────────────────
+// Sent only from the contest workspace. A run against a contest problem
+// needs the context so the server lets it reach the (hidden) problem; a
+// submit also says whether it is a scored "contest" submission or a
+// "practice" one (only valid after the contest has ended).
+
+export interface ContestRunContext {
+  contestId: number;
+  contestProblemId: number;
+}
+
+export interface ContestSubmitContext extends ContestRunContext {
+  mode: "contest" | "practice";
+}
+
 // ─── submitCode types ─────────────────────────────────────────────────────────
 
 export interface SubmitCodeSuccess {
@@ -284,12 +299,13 @@ interface SubmissionStore {
     language: string,
     code: string,
     problemTitle: string,
+    contestContext?: ContestRunContext,
   ) => Promise<void>;
   submitCode: (
     language: string,
     code: string,
     problemTitle: string,
-    contestContext?: { contestId: number; contestProblemId: number },
+    contestContext?: ContestSubmitContext,
   ) => Promise<void>;
   clearRunCodeResult: (problemTitle?: string) => void;
   clearSubmitCodeResult: (problemTitle?: string) => void;
@@ -392,7 +408,7 @@ export const useSubmissionStore = create<SubmissionStore>((set) => ({
     }
   },
 
-  runCode: (language, code, problemTitle) => {
+  runCode: (language, code, problemTitle, contestContext) => {
     const previousRunController = runCodeAbortController;
     runCodeAbortController = new AbortController();
     previousRunController?.abort();
@@ -418,6 +434,7 @@ export const useSubmissionStore = create<SubmissionStore>((set) => ({
           {
             language,
             code,
+            ...(contestContext ? contestContext : {}),
           },
           {
             params: { title: problemTitle },
