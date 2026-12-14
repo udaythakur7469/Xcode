@@ -29,6 +29,11 @@ export interface ContestDetail {
   ratingWeight: number;
   participantCount: number;
   isRegistered: boolean;
+  // Registration closes a short window after the start — see
+  // lib/contestTime.ts's isRegistrationOpen.
+  registrationClosesAt: string;
+  // False for an ended contest whose ratings are still being calculated.
+  isSettled: boolean;
 }
 
 export interface ContestWorkspaceProblem {
@@ -52,7 +57,15 @@ export interface ContestWorkspaceParticipant {
 }
 
 export interface ContestWorkspace {
-  contest: { id: number; title: string; startTime: string; endTime: string; status: ContestStatus };
+  contest: {
+    id: number;
+    title: string;
+    startTime: string;
+    endTime: string;
+    status: ContestStatus;
+    rated: boolean;
+    isSettled: boolean;
+  };
   participant: ContestWorkspaceParticipant;
   problems: ContestWorkspaceProblem[];
 }
@@ -110,6 +123,7 @@ interface ContestStoreState {
   leaderboardRows: LeaderboardRow[];
   leaderboardTotal: number;
   leaderboardIsFrozen: boolean;
+  leaderboardIsSettled: boolean;
   leaderboardProblemLabels: string[];
   loadingLeaderboard: boolean;
 
@@ -126,7 +140,11 @@ interface ContestStoreState {
   fetchContestBySlug: (slug: string) => Promise<void>;
   registerForContest: (contestId: number) => Promise<void>;
   fetchWorkspace: (contestId: number) => Promise<void>;
-  fetchLeaderboard: (contestId: number, page?: number, search?: string) => Promise<void>;
+  fetchLeaderboard: (
+    contestId: number,
+    page?: number,
+    search?: string,
+  ) => Promise<void>;
   fetchProfile: (userId: number) => Promise<void>;
   fetchJourney: (userId: number) => Promise<void>;
   fetchAchievementCatalog: () => Promise<AchievementCatalogEntry[]>;
@@ -147,6 +165,7 @@ export const useContestStore = create<ContestStoreState>((set, get) => ({
   leaderboardRows: [],
   leaderboardTotal: 0,
   leaderboardIsFrozen: false,
+  leaderboardIsSettled: false,
   leaderboardProblemLabels: [],
   loadingLeaderboard: false,
 
@@ -205,12 +224,16 @@ export const useContestStore = create<ContestStoreState>((set, get) => ({
   fetchLeaderboard: async (contestId, page = 1, search = "") => {
     set({ loadingLeaderboard: true, error: null });
     try {
-      const res = await axios.get(`/contest/leaderboard/${contestId}`, { params: { page, search } });
+      const res = await axios.get(`/contest/leaderboard/${contestId}`, {
+        params: { page, search },
+      });
       const rows = res.data.leaderboard as LeaderboardRow[];
       set((state) => ({
-        leaderboardRows: page === 1 ? rows : [...state.leaderboardRows, ...rows],
+        leaderboardRows:
+          page === 1 ? rows : [...state.leaderboardRows, ...rows],
         leaderboardTotal: res.data.total,
         leaderboardIsFrozen: res.data.isFrozen,
+        leaderboardIsSettled: res.data.isSettled,
         leaderboardProblemLabels: res.data.problemLabels,
         loadingLeaderboard: false,
       }));
