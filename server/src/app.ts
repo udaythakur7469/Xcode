@@ -10,7 +10,13 @@ import "./workers/statsWorker.js";
 import "./workers/executionWorker.js";
 import "./workers/contestSchedulerWorker.js";
 import "./workers/contestLifecycleWorker.js";
+import "./workers/contestReconcilerWorker.js";
+import "./workers/contestRankWorker.js";
+import "./workers/contestEmailWorker.js";
+import "./workers/contestDigestWorker.js";
 import { startContestSchedulerRepeatable } from "./queues/contestSchedulerQueue.js";
+import { startContestReconcilerRepeatable } from "./queues/contestReconcilerQueue.js";
+import { startContestDigestRepeatable } from "./queues/contestDigestQueue.js";
 import { ensureAchievementCatalogSeeded } from "./services/achievementService.js";
 
 interface CustomError extends Error {
@@ -55,6 +61,17 @@ app.use("/api", routes);
 // schedules.
 startContestSchedulerRepeatable().catch((err) => {
   console.error("Failed to start contest scheduler repeatable job:", err);
+});
+
+// Same idempotent, once-per-boot registration for the reconciler (the
+// 30-second safety net under the delayed lifecycle jobs) and the daily
+// digest (midnight IST). See contestReconcilerService.ts and
+// contestDigestService.ts.
+startContestReconcilerRepeatable().catch((err) => {
+  console.error("Failed to start contest reconciler repeatable job:", err);
+});
+startContestDigestRepeatable().catch((err) => {
+  console.error("Failed to start contest digest repeatable job:", err);
 });
 
 // Upserts the achievement catalog into the DB — idempotent, no manual
