@@ -1,155 +1,58 @@
-import { wrapEmail, colors, font } from "./emailStyles.js";
+import {
+  wrapEmail,
+  badge,
+  heading,
+  text,
+  escapeHtml,
+  colors,
+  font,
+  mono,
+} from "./emailStyles.js";
 
 interface PasswordResetSuccessEmailOptions {
   name: string | null;
 }
 
-export const passwordResetSuccessEmail = ({ name }: PasswordResetSuccessEmailOptions): string => {
-  const greeting = name ? `Hi ${name},` : "Hi,";
-
+export const passwordResetSuccessEmail = ({
+  name,
+}: PasswordResetSuccessEmailOptions): string => {
+  const greeting = name ? `Hi ${escapeHtml(name)},` : "Hi,";
   const now = new Date().toLocaleString("en-IN", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone: "Asia/Kolkata",
   });
 
+  const stat = (label: string, value: string) => `
+    <td width="50%" style="padding:10px 12px;border:1px solid ${colors.brandBorder};border-radius:8px;">
+      <div style="font-family:${font.family};font-size:11px;color:${colors.textSecondary};">${label}</div>
+      <div style="font-family:${mono};font-size:13px;color:${colors.white};padding-top:3px;">${value}</div>
+    </td>`;
+
   const body = `
-    <!-- Success icon -->
-    <table cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 24px;">
-      <tr>
-        <td style="
-          background-color: #eaf3de;
-          border-radius: 50%;
-          width: 48px;
-          height: 48px;
-          text-align: center;
-          vertical-align: middle;
-        ">
-          <span style="
-            font-size: 22px;
-            line-height: 48px;
-            display: block;
-          ">&#10003;</span>
-        </td>
-      </tr>
+    ${badge("account security")}
+    ${heading("Password", "updated.")}
+    ${text(`${greeting}<br>Your Xcode password was changed. You can now sign in with the new one.`)}
+
+    <!-- Verdict card, like a judged submission -->
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${colors.brandMuted}" style="margin:0 0 20px;background-color:${colors.brandMuted};border-radius:10px;">
+      <tr><td style="padding:16px;">
+        <div style="font-family:${font.family};font-size:22px;font-weight:800;color:${colors.accent};padding-bottom:12px;">&#10003; Accepted</div>
+        <table width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+          ${stat("Action", "Password reset")}
+          <td width="8">&nbsp;</td>
+          ${stat("Time", `${now} IST`)}
+        </tr></table>
+      </td></tr>
     </table>
 
-    <!-- Heading -->
-    <h1 style="
-      margin: 0 0 8px;
-      font-size: 22px;
-      font-weight: 600;
-      color: ${colors.textPrimary};
-      font-family: ${font.family};
-      letter-spacing: -0.3px;
-    ">Password updated</h1>
+    <p style="margin:0;padding:14px 16px;border-radius:8px;border:1px solid #6b2a32;background-color:#33222a;font-family:${font.family};font-size:${font.sizeSmall};line-height:1.6;color:#ff9aa2;">
+      <strong>Didn't do this?</strong> Your account may be compromised. Reset your password again immediately.
+    </p>`;
 
-    <p style="
-      margin: 0 0 20px;
-      font-size: ${font.sizeBase};
-      color: ${colors.textSecondary};
-      font-family: ${font.family};
-      line-height: ${font.lineHeight};
-    ">${greeting}</p>
-
-    <p style="
-      margin: 0 0 28px;
-      font-size: ${font.sizeBase};
-      color: ${colors.textSecondary};
-      font-family: ${font.family};
-      line-height: ${font.lineHeight};
-    ">
-      Your Xcode account password was successfully changed. You can now sign in
-      with your new password.
-    </p>
-
-    <!-- Event summary card -->
-    <table cellpadding="0" cellspacing="0" border="0" style="
-      background-color: ${colors.surface};
-      border-radius: 8px;
-      border: 1px solid ${colors.border};
-      margin-bottom: 28px;
-      width: 100%;
-    ">
-      <tr>
-        <td style="padding: 16px;">
-          <p style="
-            margin: 0 0 12px;
-            font-size: ${font.sizeSmall};
-            font-weight: 600;
-            color: ${colors.textPrimary};
-            font-family: ${font.family};
-          ">Change details</p>
-
-          <table width="100%" cellpadding="0" cellspacing="0" border="0">
-            <tr>
-              <td style="
-                font-size: ${font.sizeSmall};
-                color: ${colors.textMuted};
-                font-family: ${font.family};
-                padding-bottom: 6px;
-                width: 90px;
-              ">Action</td>
-              <td style="
-                font-size: ${font.sizeSmall};
-                color: ${colors.textPrimary};
-                font-family: ${font.family};
-                padding-bottom: 6px;
-                font-weight: 500;
-              ">Password reset</td>
-            </tr>
-            <tr>
-              <td style="
-                font-size: ${font.sizeSmall};
-                color: ${colors.textMuted};
-                font-family: ${font.family};
-                padding-bottom: 6px;
-              ">Time</td>
-              <td style="
-                font-size: ${font.sizeSmall};
-                color: ${colors.textPrimary};
-                font-family: ${font.family};
-                padding-bottom: 6px;
-              ">${now} IST</td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-
-    <!-- Security warning -->
-    <table cellpadding="0" cellspacing="0" border="0" style="
-      background-color: #fff5f5;
-      border-radius: 8px;
-      border: 1px solid #ffd0d0;
-      margin-bottom: 8px;
-      width: 100%;
-    ">
-      <tr>
-        <td style="padding: 14px 16px;">
-          <table cellpadding="0" cellspacing="0" border="0" width="100%">
-            <tr>
-              <td width="6" valign="top" style="padding-top:3px;">
-                <div style="width:6px;height:6px;border-radius:50%;background-color:${colors.accent};margin-top:3px;"></div>
-              </td>
-              <td style="padding-left:10px;">
-                <p style="
-                  margin: 0;
-                  font-size: ${font.sizeSmall};
-                  color: #a32d2d;
-                  font-family: ${font.family};
-                  line-height: 1.6;
-                ">
-                  <strong>Didn't do this?</strong> Your account may be compromised.
-                  Contact support immediately or reset your password again.
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  `;
-
-  return wrapEmail(body, `Your Xcode password has been changed`);
+  return wrapEmail(
+    body,
+    "Your Xcode password has been changed",
+    "You received this security notice because the password on your Xcode account changed.",
+  );
 };
