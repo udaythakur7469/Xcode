@@ -1,4 +1,16 @@
-import { wrapEmail, colors, font } from "./emailStyles.js";
+import {
+  wrapEmail,
+  badge,
+  heading,
+  text,
+  button,
+  editor,
+  linkFallback,
+  syn,
+  colors,
+  font,
+  mono,
+} from "./emailStyles.js";
 import { escapeHtml } from "../utils/escapeHtml.js";
 
 interface ContestResultEmailOptions {
@@ -20,46 +32,65 @@ interface ContestResultEmailOptions {
 }
 
 const statCell = (label: string, value: string): string => `
-  <td align="center" style="padding: 14px 8px; border-right: 1px solid ${colors.border};">
-    <div style="font-size: 20px; font-weight: 700; color: ${colors.textPrimary}; font-family: ${font.family};">${value}</div>
-    <div style="font-size: ${font.sizeTiny}; color: ${colors.textMuted}; font-family: ${font.family}; letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px;">${label}</div>
+  <td width="50%" style="padding:10px 12px;border:1px solid ${colors.brandBorder};border-radius:8px;">
+    <div style="font-family:${font.family};font-size:${font.sizeTiny};color:${colors.textSecondary};">${label}</div>
+    <div style="font-family:${mono};font-size:13px;color:${colors.white};padding-top:3px;">${value}</div>
   </td>`;
 
-const ratingBlock = (options: ContestResultEmailOptions): string => {
-  const { rated, ratingBefore, ratingAfter, ratingDelta, titleName } = options;
+const statRow = (left: string, right: string, spaced: boolean): string => `
+  <table width="100%" cellpadding="0" cellspacing="0" border="0"${spaced ? ' style="margin-top:8px;"' : ""}><tr>
+    ${left}
+    <td width="8">&nbsp;</td>
+    ${right}
+  </tr></table>`;
 
-  if (!rated || ratingBefore === null || ratingAfter === null || ratingDelta === null) {
-    return `
-      <p style="margin: 0 0 28px; font-size: ${font.sizeBase}; color: ${colors.textSecondary}; font-family: ${font.family}; line-height: ${font.lineHeight};">
-        This contest didn't change anyone's rating.
-      </p>`;
+const ratingCell = ({
+  rated,
+  ratingAfter,
+  ratingDelta,
+}: ContestResultEmailOptions): string => {
+  if (!rated || ratingAfter === null || ratingDelta === null) {
+    return statCell("Rating", "Unrated");
   }
 
-  const color = ratingDelta > 0 ? colors.success : ratingDelta < 0 ? colors.accent : colors.textSecondary;
+  const color =
+    ratingDelta > 0
+      ? colors.success
+      : ratingDelta < 0
+        ? colors.danger
+        : colors.textSecondary;
   const sign = ratingDelta > 0 ? "+" : "";
 
-  return `
-    <table cellpadding="0" cellspacing="0" border="0" width="100%" style="
-      background-color: ${colors.surface};
-      border: 1px solid ${colors.border};
-      border-radius: 8px;
-      margin-bottom: 28px;
-    ">
-      <tr>
-        <td style="padding: 16px 18px;">
-          <div style="font-size: ${font.sizeTiny}; color: ${colors.textMuted}; font-family: ${font.family}; letter-spacing: 0.06em; text-transform: uppercase;">Rating</div>
-          <div style="margin-top: 4px; font-family: ${font.family};">
-            <span style="font-size: 22px; font-weight: 700; color: ${colors.textPrimary};">${ratingAfter}</span>
-            <span style="font-size: ${font.sizeBase}; font-weight: 700; color: ${color}; margin-left: 8px;">${sign}${ratingDelta}</span>
-            <span style="font-size: ${font.sizeSmall}; color: ${colors.textMuted}; margin-left: 8px;">from ${ratingBefore}</span>
-          </div>
-          ${titleName ? `<div style="margin-top: 6px; font-size: ${font.sizeSmall}; color: ${colors.textSecondary}; font-family: ${font.family};">Title: <strong style="color: ${colors.textPrimary};">${escapeHtml(titleName)}</strong></div>` : ""}
-        </td>
-      </tr>
-    </table>`;
+  return statCell(
+    "Rating",
+    `${ratingAfter} <span style="color:${color};">${sign}${ratingDelta}</span>`,
+  );
 };
 
-export const contestResultEmail = (options: ContestResultEmailOptions): string => {
+const ratingBlock = ({
+  rated,
+  ratingBefore,
+  ratingAfter,
+  titleName,
+}: ContestResultEmailOptions): string => {
+  if (!rated || ratingBefore === null || ratingAfter === null) {
+    return text("This contest didn't change anyone's rating.");
+  }
+
+  const lines = [
+    `rating: ${syn.num(String(ratingBefore))} &rarr; ${syn.num(String(ratingAfter))}`,
+  ];
+
+  if (titleName) {
+    lines.push(`title: ${syn.str(`"${escapeHtml(titleName)}"`)}`);
+  }
+
+  return editor("rating.ts", lines);
+};
+
+export const contestResultEmail = (
+  options: ContestResultEmailOptions,
+): string => {
   const {
     name,
     contestTitle,
@@ -75,87 +106,31 @@ export const contestResultEmail = (options: ContestResultEmailOptions): string =
   const greeting = name ? `Hi ${escapeHtml(name)},` : "Hi,";
 
   const body = `
-    <h1 style="
-      margin: 0 0 8px;
-      font-size: 22px;
-      font-weight: 600;
-      color: ${colors.textPrimary};
-      font-family: ${font.family};
-      letter-spacing: -0.3px;
-    ">Your results are in</h1>
+    ${badge("contest results")}
+    ${heading("Your results", "are in.")}
+    ${text(`${greeting}<br>Here's how you did in <strong style="color:${colors.white};">${escapeHtml(contestTitle)}</strong>.`)}
 
-    <p style="
-      margin: 0 0 24px;
-      font-size: ${font.sizeBase};
-      color: ${colors.textSecondary};
-      font-family: ${font.family};
-      line-height: ${font.lineHeight};
-    ">
-      ${greeting} here's how you did in <strong style="color: ${colors.textPrimary};">${escapeHtml(contestTitle)}</strong>.
-    </p>
-
-    <!-- Rank -->
-    <table cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-bottom: 16px;">
-      <tr>
-        <td align="center" style="
-          background-color: ${colors.textPrimary};
-          border-radius: 10px;
-          padding: 22px 16px;
-        ">
-          <div style="font-size: ${font.sizeTiny}; color: ${colors.textMuted}; font-family: ${font.family}; letter-spacing: 0.1em; text-transform: uppercase;">Final rank</div>
-          <div style="font-size: 40px; font-weight: 700; color: ${colors.white}; font-family: ${font.family}; line-height: 1.2;">${rank === null ? "—" : `#${rank}`}</div>
-          <div style="font-size: ${font.sizeSmall}; color: ${colors.textMuted}; font-family: ${font.family};">of ${fieldSize} participants</div>
-        </td>
-      </tr>
-    </table>
-
-    <!-- Stats -->
-    <table cellpadding="0" cellspacing="0" border="0" width="100%" style="
-      border: 1px solid ${colors.border};
-      border-radius: 8px;
-      margin-bottom: 16px;
-    ">
-      <tr>
-        ${statCell("Solved", `${solvedCount}/${totalProblems}`)}
-        ${statCell("Points", String(totalPoints))}
-        <td align="center" style="padding: 14px 8px;">
-          <div style="font-size: 20px; font-weight: 700; color: ${colors.textPrimary}; font-family: ${font.family};">${penaltyMins}</div>
-          <div style="font-size: ${font.sizeTiny}; color: ${colors.textMuted}; font-family: ${font.family}; letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px;">Penalty (min)</div>
-        </td>
-      </tr>
+    <!-- Result card, like a judged submission -->
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${colors.brandMuted}" style="margin:0 0 24px;background-color:${colors.brandMuted};border-radius:10px;">
+      <tr><td style="padding:16px;">
+        <div style="font-family:${font.family};font-size:${font.sizeTiny};letter-spacing:0.08em;text-transform:uppercase;color:${colors.textSecondary};">Final rank</div>
+        <div style="font-family:${font.family};font-size:40px;font-weight:800;line-height:1.2;color:${colors.accent};">${rank === null ? "&mdash;" : `#${rank}`}</div>
+        <div style="font-family:${font.family};font-size:${font.sizeSmall};color:${colors.textSecondary};padding-bottom:14px;">of ${fieldSize} participants</div>
+        ${statRow(statCell("Solved", `${solvedCount}/${totalProblems}`), statCell("Points", String(totalPoints)), false)}
+        ${statRow(statCell("Penalty", `${penaltyMins} min`), ratingCell(options), true)}
+      </td></tr>
     </table>
 
     ${ratingBlock(options)}
+    ${button(leaderboardUrl, "View the leaderboard")}
+    ${linkFallback(leaderboardUrl)}`;
 
-    <!-- CTA button -->
-    <table cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 28px;">
-      <tr>
-        <td style="background-color: ${colors.accent}; border-radius: 8px;">
-          <a href="${leaderboardUrl}" style="
-            display: inline-block;
-            padding: 13px 28px;
-            font-size: ${font.sizeBase};
-            font-weight: 600;
-            color: ${colors.white};
-            text-decoration: none;
-            font-family: ${font.family};
-            letter-spacing: 0.01em;
-          ">View the leaderboard</a>
-        </td>
-      </tr>
-    </table>
+  const footerNote = `You received this email because you took part in this contest. <a href="${escapeHtml(unsubscribeUrl)}" style="color:${colors.textSecondary};">Unsubscribe from contest emails</a>.`;
 
-    <p style="
-      margin: 0;
-      font-size: ${font.sizeTiny};
-      color: ${colors.textMuted};
-      font-family: ${font.family};
-      line-height: 1.6;
-    ">
-      You got this because you took part in the contest.
-      <a href="${unsubscribeUrl}" style="color: ${colors.textSecondary};">Unsubscribe from contest emails</a>.
-    </p>
-  `;
+  const preview =
+    rank === null
+      ? `${contestTitle} results are in`
+      : `${contestTitle}: you finished #${rank}`;
 
-  return wrapEmail(body, `${contestTitle} — you finished ${rank === null ? "" : `#${rank}`}`.trim());
+  return wrapEmail(body, escapeHtml(preview), footerNote);
 };
