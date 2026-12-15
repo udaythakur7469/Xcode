@@ -2,16 +2,16 @@ import { MailtrapClient } from "mailtrap";
 
 const mailtrap = new MailtrapClient({
   token: process.env.MAILTRAP_TOKEN!,
-  testInboxId: Number(process.env.MAILTRAP_INBOX_ID),
 });
 
 export const sendEmail = async (
   to: string,
   subject: string,
   html: string,
+  fromName: string = "Xcode",
 ): Promise<void> => {
-  await mailtrap.testing.send({
-    from: { email: "hello@demomailtrap.com", name: "Xcode" },
+  await mailtrap.send({
+    from: { email: process.env.MAILTRAP_FROM_EMAIL!, name: fromName },
     to: [{ email: to }],
     subject,
     html,
