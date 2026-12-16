@@ -1,6 +1,7 @@
 import { ContestIssueSeverity, Prisma } from "@prisma/client";
 import prisma from "../configs/db.js";
 import logger from "../configs/loggerConfig.js";
+import { alertCriticalContestIssue } from "./contestAlertService.js";
 
 // ─── contestIssueService ─────────────────────────────────────────────────
 //
@@ -13,6 +14,10 @@ import logger from "../configs/loggerConfig.js";
 // Reporting is deliberately fire-and-forget: reportContestIssue never
 // throws, so a failure to record a problem can never become a second
 // problem inside contest code.
+//
+// The one exception to "wait for the digest": a CRITICAL issue the system
+// hasn't handled is also emailed to the operator right away, once per
+// issue row — see contestAlertService.ts.
 
 export type ContestIssueKind =
   | "SETTLEMENT_FAILED"
@@ -46,13 +51,23 @@ export const fingerprintFor = (kind: ContestIssueKind, contestId?: number, scope
   `${kind}:${contestId ?? "global"}${scope ? `:${scope}` : ""}`;
 
 export async function reportContestIssue(params: ReportContestIssueParams): Promise<void> {
-  const { kind, severity, contestId, message, details, scope, handled = false } = params;
+  const {
+    kind,
+    severity,
+    contestId,
+    message,
+    details,
+    scope,
+    handled = false,
+  } = params;
   const fingerprint = fingerprintFor(kind, contestId, scope);
   const now = new Date();
   const detailsJson = details ? (details as Prisma.InputJsonValue) : undefined;
 
   const log = severity === "CRITICAL" ? logger.error : logger.warn;
-  log(`[contestIssue] ${kind}${contestId ? ` (contest ${contestId})` : ""}: ${message}`);
+  log(
+    `[contestIssue] ${kind}${contestId ? ` (contest ${contestId})` : ""}: ${message}`,
+  );
 
   try {
     // Fold into the not-yet-digested row for this issue, if there is one.
@@ -67,24 +82,32 @@ export async function reportContestIssue(params: ReportContestIssueParams): Prom
         ...(detailsJson ? { details: detailsJson } : {}),
       },
     });
-    if (folded.count > 0) return;
-
-    await prisma.contestIssue.create({
-      data: {
-        contestId,
-        severity,
-        kind,
-        fingerprint,
-        message,
-        details: detailsJson,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        resolvedAt: handled ? now : undefined,
-      },
-    });
+    if (folded.count === 0) {
+      await prisma.contestIssue.create({
+        data: {
+          contestId,
+          severity,
+          kind,
+          fingerprint,
+          message,
+          details: detailsJson,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          resolvedAt: handled ? now : undefined,
+        },
+      });
+    }
   } catch (err) {
-    logger.error(`[contestIssueService] Failed to record ${kind}: ${(err as Error).message}`);
+    logger.error(
+      `[contestIssueService] Failed to record ${kind}: ${(err as Error).message}`,
+    );
+    return;
   }
+
+  // A critical issue nobody has handled doesn't wait for the digest. This is
+  // fire-and-forget: it never throws and must not slow the reporting code.
+  if (severity === "CRITICAL" && !handled)
+    void alertCriticalContestIssue(fingerprint);
 }
 
 /** Marks every open row for this issue resolved — called when the system heals it. */
