@@ -155,11 +155,19 @@ export const searchProblems = async (req, res, next) => {
   }
 
   try {
+    const tagMatches = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`
+      SELECT id FROM "Problem"
+      WHERE EXISTS (
+        SELECT 1 FROM unnest(tags) AS tag
+        WHERE lower(tag) = lower(${query as string})
+      )
+    `);
+
     const problems = await prisma.problem.findMany({
       where: {
         OR: [
           { title: { contains: query as string, mode: "insensitive" } },
-          { tags: { hasSome: [query as string] } },
+          { id: { in: tagMatches.map((problem) => problem.id) } },
         ],
       },
     });
