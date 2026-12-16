@@ -5,6 +5,7 @@ import { getTitleForRating } from "../utils/titles.js";
 import { ACHIEVEMENT_CATALOG } from "../services/achievementService.js";
 import { ContestStatus, Prisma } from "@prisma/client";
 import { enqueueRankRefresh } from "../queues/contestRankQueue.js";
+import { enqueueRegistrationEmail } from "../queues/contestEmailQueue.js";
 import { clearChatLockCache } from "../services/contestChatGuard.js";
 import { getLeaderboardPage } from "../services/contestLeaderboardService.js";
 import { hasContestEnded, isRegistrationOpen, registrationClosesAt } from "../utils/contestRules.js";
@@ -190,6 +191,14 @@ export const registerForContest = async (req, res, next) => {
         ),
       );
     }
+
+    // The "you're in" confirmation. Queued, never sent inline, and a queue
+    // failure must not turn a successful registration into an error.
+    await enqueueRegistrationEmail(contestId, userId).catch((error) =>
+      logger.error(
+        `[contestController] Failed to queue registration email: ${error.message}`,
+      ),
+    );
 
     res.status(201).json({ message: "Registered successfully" });
   } catch (err) {
