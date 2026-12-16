@@ -1,16 +1,20 @@
 import { Queue } from "bullmq";
 import { ContestEmailKind } from "@prisma/client";
 import { redisConnection } from "../configs/redisConfig.js";
-import { REMINDER_LEAD_MS } from "../configs/contestConfig.js";
+import {
+  REMINDER_LEAD_MS,
+  isContestUserEmailEnabled,
+} from "../configs/contestConfig.js";
 
 // ─── contestEmailQueue ───────────────────────────────────────────────────
 //
-// Reminder and result emails never run inside a request or a contest job.
+// Registration, reminder and result emails never run inside a request or a contest job.
 // A contest schedules ONE delayed "reminder-fanout" job at creation and one
 // "result-fanout" job after settlement; each fans out into one small "send"
 // job per recipient, and the worker's rate limiter paces those. Per-user
 // jobs mean a single bad address or a Mailtrap hiccup retries on its own
-// without touching anyone else's email.
+// without touching anyone else's email. A registration confirmation skips
+// the fan-out and goes straight in as a single "send" job.
 
 export type ContestEmailJobData =
   | { type: "reminder-fanout"; contestId: number }
@@ -59,5 +63,23 @@ export async function enqueueResultEmails(contestId: number): Promise<void> {
     if ((await existing.getState()) !== "failed") return;
     await existing.remove();
   }
-  await contestEmailQueue.add("result-fanout", { type: "result-fanout", contestId }, { jobId });
+  await contestEmailQueue.add(
+    "result-fanout",
+    { type: "result-fanout", contestId },
+    { jobId },
+  );
+}
+
+/** Queues the "you're in" confirmation for one user, right after they register. */
+export async function enqueueRegistrationEmail(
+  contestId: number,
+  userId: number,
+): Promise<void> {
+  if (!isContestUserEmailEnabled()) return;
+
+  await contestEmailQueue.add(
+    "send",
+    { type: "send", contestId, userId, kind: "REGISTRATION" },
+    { jobId: sendJobId(contestId, userId, "REGISTRATION") },
+  );
 }
