@@ -11,7 +11,9 @@ export type CommandBarEntryKind =
   | "auth"
   | "quick"
   | "problem"
-  | "recent";
+  | "recent"
+  | "post"
+  | "note";
 
 export interface CommandBarEntry {
   /** Stable key, unique within the Bar for the current render. */
