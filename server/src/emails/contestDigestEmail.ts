@@ -84,7 +84,7 @@ const statRow = (left: string, right: string, spaced: boolean): string => `
     ${right}
   </tr></table>`;
 
-const issueCard = (issue: DigestIssue): string => {
+export const issueCard = (issue: DigestIssue): string => {
   const { label, bg, fg } = severityStyle(issue.severity);
   const state = issue.isOpen
     ? `<span style="color:${colors.danger};font-weight:700;">&#9679; Needs attention</span>`
