@@ -2,16 +2,21 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { ContestEmailKind, Prisma } from "@prisma/client";
 import prisma from "../configs/db.js";
 import logger from "../configs/loggerConfig.js";
-import { isContestUserEmailEnabled, CONTEST_ENVELOPES } from "../configs/contestConfig.js";
+import {
+  isContestUserEmailEnabled,
+  CONTEST_ENVELOPES,
+  REMINDER_LEAD_MS,
+} from "../configs/contestConfig.js";
 import { sendEmail } from "./emailService.js";
 import { contestEmailQueue, sendJobId } from "../queues/contestEmailQueue.js";
 import { contestReminderEmail } from "../emails/contestReminderEmail.js";
+import { contestRegistrationEmail } from "../emails/contestRegistrationEmail.js";
 import { contestResultEmail } from "../emails/contestResultEmail.js";
 import { getTitleForRating } from "../utils/titles.js";
 
 // ─── contestEmailService ─────────────────────────────────────────────────
 //
-// Reminder and result emails for contest participants. Three guarantees:
+// Registration, reminder and result emails for contest participants. Three guarantees:
 //
 //   - Never twice. A (contest, user, kind) row in ContestEmailLog is
 //     claimed before sending and stamped after, so retries and re-run
@@ -167,9 +172,34 @@ export async function sendContestEmailToUser(params: {
       contestUrl: `${frontend}/contests/${contest.slug}`,
       unsubscribeUrl,
     });
+  } else if (kind === "REGISTRATION") {
+    const now = new Date();
+    // Registered, but the contest is already over — nothing useful to say.
+    if (contest.endTime <= now) return "skipped";
+    const live = contest.startTime <= now;
+
+    subject = live
+      ? `${contest.title} is live — you're registered`
+      : `You're in: ${contest.title}`;
+    html = contestRegistrationEmail({
+      name: user.name,
+      contestTitle: contest.title,
+      contestType: contest.type,
+      startTime: contest.startTime,
+      durationMins: CONTEST_ENVELOPES[contest.type].durationMins,
+      problemCount: contest._count.problems,
+      rated: contest.rated,
+      live,
+      reminderComing:
+        !live && contest.startTime.getTime() - now.getTime() > REMINDER_LEAD_MS,
+      contestUrl: `${frontend}/contests/${contest.slug}`,
+      unsubscribeUrl,
+    });
   } else {
     const [participant, activeCount] = await Promise.all([
-      prisma.contestParticipant.findUnique({ where: { contestId_userId: { contestId, userId } } }),
+      prisma.contestParticipant.findUnique({
+        where: { contestId_userId: { contestId, userId } },
+      }),
       activeParticipantIds(contestId).then((ids) => ids.length),
     ]);
     if (!participant) return "skipped";
@@ -188,7 +218,14 @@ export async function sendContestEmailToUser(params: {
       ratingBefore: participant.ratingBefore,
       ratingAfter: participant.ratingAfter,
       ratingDelta: participant.ratingDelta,
-      titleName: participant.ratingAfter !== null ? getTitleForRating(participant.ratingAfter).name : null,
+      titleName:
+        participant.ratingAfter !== null
+          ? getTitleForRating(participant.ratingAfter).name
+          : null,
+      previousTitleName:
+        participant.ratingBefore !== null
+          ? getTitleForRating(participant.ratingBefore).name
+          : null,
       leaderboardUrl: `${frontend}/contests/${contest.slug}/leaderboard`,
       unsubscribeUrl,
     });
