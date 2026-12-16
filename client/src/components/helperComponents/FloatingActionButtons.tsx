@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { MessageSquare, Terminal } from "lucide-react";
 import FAB from "./FAB";
+import StickyNotesLayer from "./StickyNotesLayer";
 import { useFABSystem } from "@/hooks/useFABSystem";
 import FloatingDialog from "./FloatingDialog";
 import CommandBarDialogTitle from "./commandBarDialog/title/CommandBarDialogTitle";
@@ -229,6 +230,8 @@ const FloatingActionButtons = () => {
           searchQuery={commandBarSearchQuery}
         />
       </FloatingDialog>
+
+      <StickyNotesLayer />
     </>
   );
 };
