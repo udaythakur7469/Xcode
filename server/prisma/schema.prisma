@@ -1240,6 +1240,7 @@ model ContestIssue {
   lastSeenAt  DateTime  @default(now())
   resolvedAt  DateTime?
   digestedAt  DateTime? // set when included in a sent digest
+  alertedAt   DateTime? // set when an immediate critical alert email went out for this row
 
   @@index([digestedAt, lastSeenAt])
   @@index([fingerprint, digestedAt])
@@ -1248,6 +1249,7 @@ model ContestIssue {
 enum ContestEmailKind {
   REMINDER
   RESULT
+  REGISTRATION
 }
 
 // One row per (contest, user, kind) email. The row is claimed before the
@@ -1269,7 +1271,7 @@ model ContestEmailLog {
   @@unique([contestId, userId, kind])
 }
 
-// Users who unsubscribed from contest reminder/result emails. A separate
+// Users who unsubscribed from contest reminder/registration/result emails. A separate
 // contest-only table so no column is added to the shared User model.
 model ContestEmailOptOut {
   id Int @id @default(autoincrement())
