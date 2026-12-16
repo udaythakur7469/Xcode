@@ -571,6 +571,7 @@ export const searchPosts = async (req, res, next) => {
       select: {
         id: true,
         title: true,
+        problem: { select: { title: true } },
         tags: { select: { name: true } },
         author: { select: { name: true, picture: true } },
         postReactions: { select: { type: true, userId: true } },
@@ -599,6 +600,7 @@ export const searchPosts = async (req, res, next) => {
       return {
         id: post.id,
         title: post.title,
+        problem: post.problem,
         tags: post.tags,
         author: post.author,
         likes,
