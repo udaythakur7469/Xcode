@@ -6,6 +6,8 @@ import { motion } from "framer-motion";
 import PostData from "./PostData";
 import { useCommentPanel } from "@/context/commentPanelContext";
 import { useSharePostDialog } from "@/hooks/useSharePostDialog";
+import { useSearchParams } from "next/navigation";
+import { addRecentlyViewedPost } from "@/services/recentlyViewedPosts";
 
 type FullPostPanelProps = {
   postId: string | null;
@@ -24,6 +26,18 @@ const FullPostPanel: React.FC<FullPostPanelProps> = ({ postId, onClose }) => {
       getFullPostById(postId);
     }
   }, [postId, getFullPostById]);
+
+  const problemTitle = useSearchParams().get("title");
+
+  useEffect(() => {
+    if (problemTitle && postId && String(fullPostData?.id) === postId) {
+      addRecentlyViewedPost({
+        id: postId,
+        title: fullPostData!.title,
+        problemTitle,
+      });
+    }
+  }, [fullPostData, postId, problemTitle]);
 
   const closePanels = () => {
     onClose();
