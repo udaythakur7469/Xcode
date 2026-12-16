@@ -27,6 +27,7 @@ interface ContestResultEmailOptions {
   ratingAfter: number | null;
   ratingDelta: number | null;
   titleName: string | null;
+  previousTitleName: string | null;
   leaderboardUrl: string;
   unsubscribeUrl: string;
 }
@@ -72,6 +73,7 @@ const ratingBlock = ({
   ratingBefore,
   ratingAfter,
   titleName,
+  previousTitleName,
 }: ContestResultEmailOptions): string => {
   if (!rated || ratingBefore === null || ratingAfter === null) {
     return text("This contest didn't change anyone's rating.");
@@ -82,10 +84,45 @@ const ratingBlock = ({
   ];
 
   if (titleName) {
-    lines.push(`title: ${syn.str(`"${escapeHtml(titleName)}"`)}`);
+    const was =
+      previousTitleName && previousTitleName !== titleName
+        ? ` ${syn.com(`// was "${escapeHtml(previousTitleName)}"`)}`
+        : "";
+    lines.push(`title: ${syn.str(`"${escapeHtml(titleName)}"`)}${was}`);
   }
 
   return editor("rating.ts", lines);
+};
+
+/** The title held before this contest, when a rating gain moved the user up to a new one. */
+const promotedFrom = ({
+  rated,
+  ratingDelta,
+  titleName,
+  previousTitleName,
+}: ContestResultEmailOptions): string | null =>
+  rated &&
+  ratingDelta !== null &&
+  ratingDelta > 0 &&
+  titleName !== null &&
+  previousTitleName !== null &&
+  previousTitleName !== titleName
+    ? previousTitleName
+    : null;
+
+const promotionBlock = (options: ContestResultEmailOptions): string => {
+  const previous = promotedFrom(options);
+  if (previous === null || options.titleName === null) return "";
+
+  return `
+    <!-- New title card, only when a rating gain crossed into a higher title -->
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${colors.brandMuted}" style="margin:0 0 24px;background-color:${colors.brandMuted};border:1px solid ${colors.brandBorder};border-radius:10px;">
+      <tr><td style="padding:16px;">
+        <div style="font-family:${font.family};font-size:${font.sizeTiny};letter-spacing:0.08em;text-transform:uppercase;color:${colors.textSecondary};">New title</div>
+        <div style="font-family:${font.family};font-size:28px;font-weight:800;line-height:1.3;color:${colors.accent};">${escapeHtml(options.titleName)}</div>
+        <div style="font-family:${font.family};font-size:${font.sizeSmall};line-height:1.6;color:${colors.textSecondary};">You moved up from ${escapeHtml(previous)}. Keep competing to climb higher.</div>
+      </td></tr>
+    </table>`;
 };
 
 export const contestResultEmail = (
@@ -121,6 +158,7 @@ export const contestResultEmail = (
       </td></tr>
     </table>
 
+    ${promotionBlock(options)}
     ${ratingBlock(options)}
     ${button(leaderboardUrl, "View the leaderboard")}
     ${linkFallback(leaderboardUrl)}`;
@@ -128,9 +166,11 @@ export const contestResultEmail = (
   const footerNote = `You received this email because you took part in this contest. <a href="${escapeHtml(unsubscribeUrl)}" style="color:${colors.textSecondary};">Unsubscribe from contest emails</a>.`;
 
   const preview =
-    rank === null
-      ? `${contestTitle} results are in`
-      : `${contestTitle}: you finished #${rank}`;
+    promotedFrom(options) !== null
+      ? `${contestTitle}: you reached the ${options.titleName} title`
+      : rank === null
+        ? `${contestTitle} results are in`
+        : `${contestTitle}: you finished #${rank}`;
 
   return wrapEmail(body, escapeHtml(preview), footerNote);
 };
