@@ -18,12 +18,8 @@ import {
 import { useUserStore } from "@/features/userStore";
 import { useStickyNotesShortcut } from "@/hooks/useStickyNotesShortcut";
 import NotesDropdown from "./NotesDropdown";
-import {
-  flushAllPendingSaves,
-  useStickyNoteStore,
-} from "@/features/stickyNotesStore";
+import { useStickyNoteStore } from "@/features/stickyNotesStore";
 import { StickyNote } from "@/types/stickyNotes";
-import StickyNoteDialog from "./StickyNotesDialog";
 
 const MAX_OPEN_NOTES = 10;
 
@@ -37,7 +33,6 @@ const NotesButton: React.FC = () => {
   const {
     notes,
     openNoteIds,
-    tempIdMap,
     initializeStore,
     createNote,
     openNote,
@@ -62,27 +57,6 @@ const NotesButton: React.FC = () => {
       });
     }
   }, [isUserAuthenticated, isInitialized, migrateGuestNotes]);
-
-  // ── Force flush pending saves on tab close ────────────────
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        flushAllPendingSaves();
-      }
-    };
-
-    const handleBeforeUnload = () => {
-      flushAllPendingSaves();
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("beforeunload", handleBeforeUnload);
-
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, []);
 
   // ── Close dropdown on outside click ──────────────────────
   useEffect(() => {
@@ -191,20 +165,6 @@ const NotesButton: React.FC = () => {
           </div>
         )}
       </div>
-
-      {/* ── Render all open floating sticky note dialogs ── */}
-      {openNoteIds.map((id) => {
-        const resolvedId = tempIdMap[id] ?? id;
-        const note = notes.find((n) => n.id === resolvedId);
-        if (!note) return null;
-        return (
-          <StickyNoteDialog
-            key={id}
-            note={note}
-            isAuthenticated={isUserAuthenticated}
-          />
-        );
-      })}
     </>
   );
 };;;
