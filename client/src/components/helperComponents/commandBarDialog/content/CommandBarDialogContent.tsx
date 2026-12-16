@@ -9,9 +9,12 @@ import { useCommandBarAuthItems } from "./commandBarData/useCommandBarAuthItems"
 import { useCommandBarQuickActions } from "./commandBarData/useCommandBarQuickActions";
 import { useCommandBarProblemSearch } from "./commandBarData/useCommandBarProblemSearch";
 import { useCommandBarRecentlyViewed } from "./commandBarData/useCommandBarRecentlyViewed";
+import { useCommandBarPosts } from "./commandBarData/useCommandBarPosts";
+import { useCommandBarNotes } from "./commandBarData/useCommandBarNotes";
 import { useCommandBarKeyboardNav } from "./useCommandBarKeyboardNav";
 import CommandBarSection from "./commandBarSection/CommandBarSection";
 import CommandBarEmptyState from "./commandBarSection/CommandBarEmptyState";
+import CommandBarLoadingState from "./commandBarSection/CommandBarLoadingState";
 
 type CommandBarDialogContentProps = {
   onClose: () => void;
@@ -74,8 +77,21 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     },
   });
 
-  const problemResults = useCommandBarProblemSearch(searchQuery, onClose);
+  const {
+    items: problemResults,
+    isLoading: isLoadingProblems,
+    hasError: hasSearchError,
+  } = useCommandBarProblemSearch(searchQuery, onClose);
   const recentlyViewedItems = useCommandBarRecentlyViewed(onClose);
+  const {
+    items: postItems,
+    isLoading: isLoadingPosts,
+    hasError: hasPostError,
+  } = useCommandBarPosts(searchQuery, onClose);
+  const { items: noteItems, isLoading: isLoadingNotes } = useCommandBarNotes(
+    searchQuery,
+    onClose,
+  );
 
   const isSearching = searchQuery.trim().length > 0;
 
@@ -97,12 +113,17 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     ];
 
     if (isSearching) {
-      result.push({
-        label: `Problems matching "${searchQuery}"`,
-        items: problemResults,
-      });
+      result.push(
+        { label: `Problems matching "${searchQuery}"`, items: problemResults },
+        { label: `Sticky Notes matching "${searchQuery}"`, items: noteItems },
+        { label: `Posts matching "${searchQuery}"`, items: postItems },
+      );
     } else {
-      result.push({ label: "Recently Viewed", items: recentlyViewedItems });
+      result.push(
+        { label: "Recently Viewed Problems", items: recentlyViewedItems },
+        { label: "Recent Sticky Notes", items: noteItems },
+        { label: "Recently Viewed Posts", items: postItems },
+      );
     }
 
     return result.filter((group) => group.items.length > 0);
@@ -112,6 +133,8 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     quickActionItems,
     problemResults,
     recentlyViewedItems,
+    noteItems,
+    postItems,
     isSearching,
     searchQuery,
   ]);
@@ -135,7 +158,12 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     selectedEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [selectedIndex]);
 
-  if (flatEntries.length === 0) {
+  // One loader for every source. On the default view notes slot in quietly.
+  const isLoading =
+    isSearching && (isLoadingProblems || isLoadingPosts || isLoadingNotes);
+  const hasError = hasSearchError || hasPostError;
+
+  if (flatEntries.length === 0 && !isLoading && !hasError) {
     return <CommandBarEmptyState searchQuery={searchQuery} />;
   }
 
@@ -158,8 +186,17 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
           />
         );
       })}
+      {isLoading && <CommandBarLoadingState />}
+      {hasError && !isLoading && (
+        <p
+          role="alert"
+          className="py-6 text-center text-sm text-muted-foreground"
+        >
+          Some results couldn&apos;t be loaded. Edit your search to try again.
+        </p>
+      )}
     </div>
   );
-};
+};;
 
 export default CommandBarDialogContent;
