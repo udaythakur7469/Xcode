@@ -95,6 +95,13 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
 
   const isSearching = searchQuery.trim().length > 0;
 
+  // Commands are local and show at once. Problems, notes and posts wait for
+  // every source, then appear together under the single loader. On the
+  // default view notes slot in quietly.
+  const isLoading =
+    isSearching && (isLoadingProblems || isLoadingPosts || isLoadingNotes);
+  const hasError = hasSearchError || hasPostError;
+
   const groups: CommandBarGroup[] = useMemo(() => {
     const filteredNav = navItems.filter((e) =>
       matchesSearch(searchQuery, e.title, e.subtitle),
@@ -113,6 +120,8 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     ];
 
     if (isSearching) {
+      if (isLoading) return result.filter((group) => group.items.length > 0);
+
       result.push(
         { label: `Problems matching "${searchQuery}"`, items: problemResults },
         { label: `Sticky Notes matching "${searchQuery}"`, items: noteItems },
@@ -136,6 +145,7 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     noteItems,
     postItems,
     isSearching,
+    isLoading,
     searchQuery,
   ]);
 
@@ -158,11 +168,7 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
     selectedEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [selectedIndex]);
 
-  // One loader for every source. On the default view notes slot in quietly.
-  const isLoading =
-    isSearching && (isLoadingProblems || isLoadingPosts || isLoadingNotes);
-  const hasError = hasSearchError || hasPostError;
-
+  // One loader below the commands while the other sources are loading
   if (flatEntries.length === 0 && !isLoading && !hasError) {
     return <CommandBarEmptyState searchQuery={searchQuery} />;
   }
@@ -197,6 +203,6 @@ const CommandBarDialogContent: React.FC<CommandBarDialogContentProps> = ({
       )}
     </div>
   );
-};;
+};
 
 export default CommandBarDialogContent;
