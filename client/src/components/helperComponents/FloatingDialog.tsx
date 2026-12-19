@@ -105,7 +105,6 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
   const [isSidebarOpen, setIsSidebarOpen] = useState(enableSidebar);
   const [sidebarWidthPercent, setSidebarWidthPercent] = useState(31.1);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
-  const [isBlinking, setIsBlinking] = useState(false);
   const [preMaximizeState, setPreMaximizeState] = useState<{
     size: { width: number; height: number };
     position: { x: number; y: number };
@@ -177,16 +176,20 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
     const canConsumeScroll = (el: HTMLElement, dx: number, dy: number) => {
       const style = getComputedStyle(el);
       const scrollableY =
-        /(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight;
+        /(auto|scroll)/.test(style.overflowY) &&
+        el.scrollHeight > el.clientHeight;
       const scrollableX =
-        /(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth;
+        /(auto|scroll)/.test(style.overflowX) &&
+        el.scrollWidth > el.clientWidth;
       if (scrollableY && dy !== 0) {
         if (dy < 0 && el.scrollTop > 0) return true;
-        if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+        if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+          return true;
       }
       if (scrollableX && dx !== 0) {
         if (dx < 0 && el.scrollLeft > 0) return true;
-        if (dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+        if (dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+          return true;
       }
       return false;
     };
@@ -219,7 +222,8 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       if (!dialog.contains(target)) {
         // Portaled UI (menus, confirm dialogs): scroll only its own content.
         if (target.closest(PORTAL_SELECTOR)) {
-          if (!someAncestorScrolls(target, null, e.deltaX, e.deltaY)) e.preventDefault();
+          if (!someAncestorScrolls(target, null, e.deltaX, e.deltaY))
+            e.preventDefault();
           return;
         }
         // The blurred backdrop → never scroll the page.
@@ -229,7 +233,8 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       // Panels that handle wheel themselves (e.g. node-tree zoom) opt out.
       if (target.closest("[data-wheel-owner]")) return;
       // Inside the dialog → allow only if some ancestor can actually scroll.
-      if (!someAncestorScrolls(target, dialog, e.deltaX, e.deltaY)) e.preventDefault();
+      if (!someAncestorScrolls(target, dialog, e.deltaX, e.deltaY))
+        e.preventDefault();
     };
 
     let lastTouchY = 0;
@@ -256,13 +261,24 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       if (!someAncestorScrolls(target, dialog, 0, dy)) e.preventDefault();
     };
 
-    document.addEventListener("wheel", guardWheel, { passive: false, capture: true });
-    document.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
-    document.addEventListener("touchmove", guardTouch, { passive: false, capture: true });
+    document.addEventListener("wheel", guardWheel, {
+      passive: false,
+      capture: true,
+    });
+    document.addEventListener("touchstart", onTouchStart, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener("touchmove", guardTouch, {
+      passive: false,
+      capture: true,
+    });
 
     return () => {
       document.removeEventListener("wheel", guardWheel, { capture: true });
-      document.removeEventListener("touchstart", onTouchStart, { capture: true });
+      document.removeEventListener("touchstart", onTouchStart, {
+        capture: true,
+      });
       document.removeEventListener("touchmove", guardTouch, { capture: true });
       html.style.overflow = original.htmlOverflow;
       body.style.overflow = original.bodyOverflow;
@@ -624,22 +640,74 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onOpenChange]);
 
+  // Clicking outside never closes the dialog. It flashes the border and a
+  // soft outer glow instead. Calling it again restarts the flash.
+  const glowRef = useRef<HTMLDivElement>(null);
+  const blinkAnimationRef = useRef<Animation | null>(null);
+
+  const blinkDialog = () => {
+    const glow = glowRef.current;
+    if (!glow || typeof glow.animate !== "function") return;
+
+    blinkAnimationRef.current?.cancel();
+
+    // Resolve the brand color to explicit rgb so the glow never depends on
+    // CSS variables or color functions inside animation keyframes
+    const hex = getComputedStyle(document.documentElement)
+      .getPropertyValue("--brand")
+      .trim();
+    const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+    const rgb = match
+      ? match
+          .slice(1)
+          .map((part) => parseInt(part, 16))
+          .join(", ")
+      : "34, 197, 94";
+    glow.style.boxShadow = `0 0 0 3px rgb(${rgb}), 0 0 32px 8px rgba(${rgb}, 0.7)`;
+
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+
+    // Two slow, gentle pulses, each rising and falling at the same pace. The
+    // easing belongs on each segment: easing the whole animation instead makes
+    // it speed up and slow down unevenly between the pulses.
+    const ease = "ease-in-out";
+    const keyframes = reduceMotion
+      ? [
+          { opacity: 0, offset: 0, easing: ease },
+          { opacity: 1, offset: 0.5, easing: ease },
+          { opacity: 0, offset: 1 },
+        ]
+      : [
+          { opacity: 0, offset: 0, easing: ease },
+          { opacity: 1, offset: 0.25, easing: ease },
+          { opacity: 0, offset: 0.5, easing: ease },
+          { opacity: 1, offset: 0.75, easing: ease },
+          { opacity: 0, offset: 1 },
+        ];
+
+    blinkAnimationRef.current = glow.animate(keyframes, {
+      duration: reduceMotion ? 1200 : 1600,
+      easing: "linear",
+    });
+  };;
+
   // Handle click outside to trigger blink effect
   const handleOverlayClick = (e: React.MouseEvent) => {
-    // Only trigger if clicking directly on the overlay (not on dialog)
+    // The dimmed backdrop covers the whole overlay, so a click outside the
+    // dialog lands on the backdrop, not on the overlay element itself
     if (
-      e.target === e.currentTarget &&
+      open &&
+      dialogRef.current &&
+      !dialogRef.current.contains(e.target as Node) &&
       !isResizing &&
       !isDragging &&
       !isResizingSidebar
     ) {
-      setIsBlinking(true);
-      // Remove blinking class after animation completes
-      setTimeout(() => setIsBlinking(false), 1800);
+      blinkDialog();
     }
   };
-
-  if (!open) return null;
 
   return (
     <AnimatePresence>
@@ -648,7 +716,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
+          transition={{ duration: 0.4 }}
           className="fixed inset-0 z-[9999] flex items-center justify-center"
           onMouseDown={handleOverlayClick}
         >
@@ -662,10 +730,8 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
-            className={`bg-background border rounded-lg shadow-lg relative flex flex-col ${
-              isBlinking ? "animate-blink-green" : ""
-            }`}
+            transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
+            className="bg-background border rounded-lg shadow-lg relative flex flex-col"
             style={{
               width: springWidth,
               height: springHeight,
@@ -679,32 +745,12 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
               if (isResizing) e.stopPropagation();
             }}
           >
-            <style>{`
-              @keyframes blinkGreen {
-                0%, 100% {
-                  outline-color: transparent;
-                  outline-offset: 0px;
-                }
-                16.6%, 83.3% {
-                  outline-color: rgb(22, 163, 74);
-                  outline-offset: 0px;
-                }
-                33.3%, 66.6% {
-                  outline-color: transparent;
-                  outline-offset: 0px;
-                }
-                50% {
-                  outline-color: rgb(22, 163, 74);
-                  outline-offset: 0px;
-                }
-              }
-
-              .animate-blink-green {
-                animation: blinkGreen 1.8s ease-in-out;
-                outline: 3px solid transparent;
-                outline-offset: 0px;
-              }
-            `}</style>
+            {/* Blink glow: drawn outside the dialog edge, never blocks clicks */}
+            <div
+              ref={glowRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-lg opacity-0"
+            />
             {/* Edge Handles - Extended 20px on each side */}
             {/* Left */}
             <div
@@ -966,6 +1012,6 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       )}
     </AnimatePresence>
   );
-};
+};;;;
 
 export default FloatingDialog;
