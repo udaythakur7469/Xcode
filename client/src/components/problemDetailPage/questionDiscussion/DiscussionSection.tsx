@@ -14,17 +14,23 @@ const DiscussionSection: React.FC = () => {
   const isLoading = isGettingPostCardData || isFetchingCombinedTags;
 
   return (
-    <div className="flex flex-col h-full w-full gap-2 px-3 relative">
+    <div className="relative flex h-full w-full flex-col gap-2 px-3">
       {/* Loading Overlay */}
-      {isLoading && <DiscussionSectionSkeleton />}
+      {isLoading && (
+        <div className="absolute inset-0 z-30 bg-background">
+          <DiscussionSectionSkeleton />
+        </div>
+      )}
 
-      <div className="h-[50px]">
+      <div className="h-[50px] shrink-0">
         <TopSection />
       </div>
-      <div className="h-[90px]">
+      <div className="h-[90px] shrink-0">
         <MiddleSection />
       </div>
-      <div className="flex-1">
+      {/* min-h-0 lets this area shrink to the space left in the panel, which
+          is what gives the post list below its own scroll area */}
+      <div className="min-h-0 flex-1">
         <BottomSection />
       </div>
 
