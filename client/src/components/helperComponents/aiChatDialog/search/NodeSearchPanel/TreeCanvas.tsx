@@ -9,10 +9,10 @@ import React, {
   useState,
 } from "react";
 import { useChatStore, SearchScope } from "@/features/chatStore";
+import NodeTreeSkeleton from "./NodeTreeSkeleton";
 import {
   LayoutNode,
   LayoutNodeMap,
-  TREE_LAYOUT_CONSTANTS as T2D,
 } from "../shared/types";
 import {
   buildAllChatsLayoutMap,
@@ -32,14 +32,21 @@ export interface TreeCanvasHandle {
 interface TreeCanvasProps {
   scope: SearchScope;
   openedFromChatId: string | null;
+  onCenteredChange: (centered: boolean) => void;
   onRevealMessage: (chatId: string, messageId: string) => void;
   onMatchesChange: (count: number, currentIndex: number) => void;
 }
 
 const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(
-  ({ scope, openedFromChatId, onRevealMessage, onMatchesChange }, ref) => {
+  (
+    { scope, openedFromChatId, onCenteredChange, onRevealMessage, onMatchesChange },
+    ref,
+  ) => {
     const chatCache = useChatStore((s) => s.chatCache);
-    const userChats = useChatStore((s) => s.userChats);
+    const allUserChats = useChatStore((s) => s.allUserChats);
+    const isGettingChatMessages = useChatStore((s) => s.isGettingChatMessages);
+    const isLoadingUserChats = useChatStore((s) => s.isLoadingUserChats);
+    const isLoadingAllUserChats = useChatStore((s) => s.isLoadingAllUserChats);
     const getChatMessages = useChatStore((s) => s.getChatMessages);
 
     const loadedChatTreeIds = useChatStore((s) => s.loadedChatTreeIds);
@@ -69,10 +76,8 @@ const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(
     });
     const baseSizeRef = useRef({ width: 0, height: 0, rootPx: 0 });
 
-    const { applyInstant, zoomByWheel, recenter } = useZoomAnimation(
-      refsBundle,
-      baseSizeRef,
-    );
+    const { applyInstant, zoomByWheel, recenter, checkCentered } =
+      useZoomAnimation(refsBundle, baseSizeRef, onCenteredChange);
 
     const [hovered, setHovered] = useState<{ node: LayoutNode; el: HTMLElement } | null>(null);
     const [currentMatchIndex, setCurrentMatchIndex] = useState(-1);
@@ -84,7 +89,7 @@ const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(
         if (!cache) return { layoutMap: {} as LayoutNodeMap, rootId: "" };
         return buildSingleChatLayoutMap(cache.nodeMap, cache.activePath, openedFromChatId!);
       }
-      const chatTrees: Record<string, { nodeMap: any; activePath: string[] }> = {};
+      const chatTrees: Record<string, (typeof chatCache)[string]> = {};
       loadedChatTreeIds.forEach((chatId) => {
         if (chatCache[chatId]) {
           chatTrees[chatId] = {
@@ -93,8 +98,12 @@ const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(
           };
         }
       });
-      return buildAllChatsLayoutMap(userChats, chatTrees, openedFromChatId);
-    }, [scope, openedFromChatId, chatCache, userChats, loadedChatTreeIds]);
+      return buildAllChatsLayoutMap(
+        allUserChats,
+        chatTrees,
+        openedFromChatId,
+      );
+    }, [scope, openedFromChatId, chatCache, allUserChats, loadedChatTreeIds]);
 
     // ── Layout + lines ───────────────────────────────────────────────────────
     const { width, height, lines, nodes } = useMemo(() => {
@@ -113,6 +122,16 @@ const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(
         });
       return { width, height, lines, nodes: Object.values(layoutMap) };
     }, [layoutMap, rootId]);
+    const isTreeLoading =
+      scope === "chat"
+        ? Boolean(
+            openedFromChatId &&
+              !chatCache[openedFromChatId] &&
+              isGettingChatMessages,
+          )
+        : isLoadingUserChats ||
+          isLoadingAllUserChats ||
+          (isGettingChatMessages && nodes.every((node) => node.kind === "rect"));
 
     // ── Instant centering — synchronous, before paint, on open/scope change ──
     useLayoutEffect(() => {
@@ -272,11 +291,15 @@ const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(
         ref={canvasRef}
         data-wheel-owner
         onMouseDown={handleMouseDown}
-        onScroll={() => setHovered(null)}
+        onScroll={() => {
+          setHovered(null);
+          checkCentered();
+        }}
         className={`flex-1 overflow-auto relative px-10 py-7 select-none ${
           isPanning ? "cursor-grabbing" : "cursor-grab"
         }`}
       >
+        {isTreeLoading && <NodeTreeSkeleton scope={scope} />}
         {/* Legend — explicit pixel gaps (Tailwind has no gap-4.5 / pb-4.5, which
             is why the items used to touch each other and the tree below). */}
         <div
