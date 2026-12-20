@@ -51,11 +51,17 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
   const userChats = useChatStore((s) => s.userChats);
   const activeChatId = useChatStore((s) => s.activeChatId);
   const isLoadingUserChats = useChatStore((s) => s.isLoadingUserChats);
+  const isLoadingMoreUserChats = useChatStore(
+    (s) => s.isLoadingMoreUserChats,
+  );
+  const hasMoreUserChats = useChatStore((s) => s.hasMoreUserChats);
+  const userChatsPageError = useChatStore((s) => s.userChatsPageError);
   const UserChatsError = useChatStore((s) => s.UserChatsError);
   const editingState = useChatStore((s) => s.editingState);
   const forkSharedChat = useChatStore((s) => s.forkSharedChat);
 
   const getUserChats = useChatStore((s) => s.getUserChats);
+  const loadMoreUserChats = useChatStore((s) => s.loadMoreUserChats);
   const setActiveChatId = useChatStore((s) => s.setActiveChatId);
   const getChatMessages = useChatStore((s) => s.getChatMessages);
   const createChat = useChatStore((s) => s.createChat);
@@ -74,17 +80,25 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
   // dialog itself is rendered by ChatShareDialogHost and driven by the URL
   // (?chatShare=), so this only has to ask for it.
   const { shareChat, isSharingChat } = useChatStore();
-  const { openChatShare } = useChatShareDialog();
+  const renameChat = useChatStore((s) => s.renameChat);
+  const {
+    openChatShare,
+    updateChatShareUrl,
+    closeChatShareForChat,
+  } = useChatShareDialog();
 
   const handleShareChat = async (chatId: string) => {
+    openChatShare(chatId);
     try {
       const url = await shareChat(chatId);
       if (!url) {
+        closeChatShareForChat(chatId);
         toast.error("Failed to share chat — please try again");
         return;
       }
-      openChatShare(chatId, url);
+      updateChatShareUrl(chatId, url);
     } catch (err: any) {
+      closeChatShareForChat(chatId);
       const errMsg =
         err?.response?.data?.error?.message ||
         "Failed to share chat — please try again";
@@ -235,6 +249,11 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
         onSelectChat={handleSelectChat}
         onDeleteChat={handleDeleteChat}
         onShareChat={handleShareChat}
+        onRenameChat={renameChat}
+        onLoadMoreChats={loadMoreUserChats}
+        hasMoreChats={hasMoreUserChats}
+        isLoadingMoreChats={isLoadingMoreUserChats}
+        chatListPageError={userChatsPageError}
         isSharingChat={isSharingChat}
       />
 
@@ -409,6 +428,7 @@ export const ChatContainerWindow: React.FC<WindowProps> = ({
   const createChat = useChatStore((s) => s.createChat);
   const getChatMessages = useChatStore((s) => s.getChatMessages);
   const getUserChats = useChatStore((s) => s.getUserChats);
+  const getAllUserChats = useChatStore((s) => s.getAllUserChats);
   const moveChatToTop = useChatStore((s) => s.moveChatToTop);
   const setActiveChatId = useChatStore((s) => s.setActiveChatId);
   const clearInputDraft = useChatStore((s) => s.clearInputDraft);
@@ -561,11 +581,16 @@ export const ChatContainerWindow: React.FC<WindowProps> = ({
                 ? `?${params.toString()}`
                 : window.location.pathname,
             );
-            getUserChats().then(() => {
+            getUserChats().then(async () => {
+              await getAllUserChats();
               moveChatToTop(alreadyExistsChat);
               setActiveChatId(alreadyExistsChat);
               getChatMessages(alreadyExistsChat);
-            });
+            }).catch((error) =>
+              toast.error(
+                error instanceof Error ? error.message : "Failed to load chat",
+              ),
+            );
           }}
         />
       )}
