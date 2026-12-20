@@ -1,83 +1,64 @@
 import { Skeleton } from "@/components/ui/skeleton";
-import { Separator } from "@/components/ui/separator";
 
 export function QuestionEditorialSkeleton() {
   return (
-    <div className="h-[610px] w-full overflow-y-auto">
-      <div className="flex flex-col justify-center items-start p-5">
+    <div className="h-full w-full overflow-y-auto">
+      {/* Sticky approach switcher */}
+      <div className="flex items-center gap-3 border-b border-black/10 dark:border-white/10 px-6 py-2">
+        <Skeleton className="h-8 w-[26rem] max-w-full rounded-lg" />
+      </div>
+
+      <div className="px-6 pb-12 pt-5">
         {/* Title */}
-        <div className="flex flex-row items-center gap-2 ml-1">
-          <Skeleton className="h-8 w-8 rounded" />
-          <Skeleton className="h-8 w-44 rounded" />
-        </div>
+        <Skeleton className="h-7 w-64 rounded-md" />
 
-        {/* Video solution label */}
-        <div className="mt-5 ml-2">
-          <Skeleton className="h-7 w-36 rounded" />
-        </div>
-        <Separator className="mt-3" />
-
-        {/* Video player placeholder */}
-        <div className="mt-5 px-2 w-full h-[400px]">
-          <Skeleton className="w-full h-full rounded-md" />
+        {/* Video solution */}
+        <div className="mt-6">
+          <Skeleton className="mb-3 h-5 w-32 rounded" />
+          <Skeleton className="aspect-video w-full rounded-xl" />
         </div>
 
         {/* Solution article label */}
-        <div className="mt-5 ml-2">
-          <Skeleton className="h-7 w-40 rounded" />
-        </div>
-        <Separator className="mt-3 mb-3" />
+        <Skeleton className="mb-4 mt-8 h-5 w-36 rounded" />
 
-        {/* Approach block — repeated 3 times for brute/better/optimal */}
+        {/* Approach block, repeated for brute force / better / optimal */}
         {[1, 2, 3].map((i) => (
-          <div key={i} className="ml-2 mr-2 w-full">
-            {/* Approach title */}
-            <Skeleton className="h-6 w-56 rounded mb-3" />
+          <div
+            key={i}
+            className={
+              i > 1
+                ? "mt-8 border-t border-black/10 dark:border-white/10 pt-8"
+                : ""
+            }
+          >
+            <Skeleton className="mb-2 h-5 w-24 rounded-md" />
+            <Skeleton className="h-6 w-56 rounded" />
 
             {/* Intuition */}
-            <Skeleton className="h-5 w-24 rounded mt-3 mb-3" />
-            <div className="ml-4 flex flex-col gap-2 mt-4">
+            <Skeleton className="mb-2 mt-5 h-4 w-24 rounded" />
+            <div className="flex flex-col gap-2">
               <Skeleton className="h-4 w-[90%] rounded" />
               <Skeleton className="h-4 w-[75%] rounded" />
               <Skeleton className="h-4 w-[82%] rounded" />
             </div>
 
             {/* Algorithm */}
-            <Skeleton className="h-5 w-24 rounded mt-5 mb-3" />
-            <div className="ml-4 flex flex-col gap-2 mt-4">
+            <Skeleton className="mb-2 mt-5 h-4 w-24 rounded" />
+            <div className="flex flex-col gap-2">
               <Skeleton className="h-4 w-[85%] rounded" />
               <Skeleton className="h-4 w-[70%] rounded" />
-              <Skeleton className="h-4 w-[78%] rounded" />
             </div>
 
             {/* Implementation / CodeTabs */}
-            <Skeleton className="h-5 w-32 rounded mt-5 mb-3" />
-            <div className="flex gap-2 mb-2">
-              <Skeleton className="h-8 w-16 rounded" />
-              <Skeleton className="h-8 w-16 rounded" />
-              <Skeleton className="h-8 w-16 rounded" />
-              <Skeleton className="h-8 w-16 rounded" />
-            </div>
-            <Skeleton className="h-40 w-full rounded-md" />
+            <Skeleton className="mb-2 mt-5 h-4 w-32 rounded" />
+            <Skeleton className="h-44 w-full rounded-xl" />
 
             {/* Complexity */}
-            <Skeleton className="h-5 w-44 rounded mt-5 mb-3" />
-            <div className="ml-3 flex flex-col gap-4">
-              <div>
-                <Skeleton className="h-4 w-56 rounded" />
-                <div className="ml-4 mt-2">
-                  <Skeleton className="h-4 w-[70%] rounded" />
-                </div>
-              </div>
-              <div>
-                <Skeleton className="h-4 w-52 rounded" />
-                <div className="ml-4 mt-2">
-                  <Skeleton className="h-4 w-[65%] rounded" />
-                </div>
-              </div>
+            <Skeleton className="mb-2 mt-5 h-4 w-40 rounded" />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Skeleton className="h-24 w-full rounded-xl" />
+              <Skeleton className="h-24 w-full rounded-xl" />
             </div>
-
-            <Separator className="mt-5 mb-3" />
           </div>
         ))}
       </div>
