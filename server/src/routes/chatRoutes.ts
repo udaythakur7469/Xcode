@@ -3,6 +3,7 @@ import { optionalAuthMiddleware } from "../middlewares/optionalAuthMiddleware.js
 import {
   createChat,
   deleteChat,
+  updateChatTitle,
   getChats,
   getMessages,
   sendMessage,
@@ -25,6 +26,7 @@ const router = express.Router();
 // ── Existing routes (unchanged) ──────────────────────────────────────────────
 router.route("/createChat").post(optionalAuthMiddleware, createChat);
 router.route("/deleteChat").delete(optionalAuthMiddleware, deleteChat);
+router.route("/title").patch(optionalAuthMiddleware, updateChatTitle);
 router.route("/sendMessage").post(optionalAuthMiddleware, sendMessage);
 router.route("/getMessages").get(optionalAuthMiddleware, getMessages);
 router.route("/getUserChats").get(optionalAuthMiddleware, getChats);
