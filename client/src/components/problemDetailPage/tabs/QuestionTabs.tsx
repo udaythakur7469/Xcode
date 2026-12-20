@@ -270,9 +270,9 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
       <Tabs
         value={activeTab}
         onValueChange={handleTabChange}
-        className="h-full w-full"
+        className="flex h-full w-full flex-col"
       >
-        <TabsList className="w-full flex flex-row justify-stretch">
+        <TabsList className="w-full shrink-0 flex flex-row justify-stretch">
           <TabsTrigger
             value="description"
             className="hover:bg-gray-100 hover:text-black flex-1 text-center"
@@ -354,7 +354,7 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
             </HoverCard>
           )}
         </TabsList>
-        <div className="w-full h-full overflow-hidden relative">
+        <div className="relative min-h-0 w-full flex-1 overflow-hidden">
           <AnimatePresence mode="sync" initial={false}>
             {activeTab === "description" && (
               <motion.div
@@ -364,7 +364,7 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.4, ease: "easeInOut" }}
-                className="absolute inset-0 w-full h-full"
+                className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
                 <TabsContent value="description" className="h-full m-0">
                   <QuestionData code={code} language={language} />
@@ -379,7 +379,7 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.4, ease: "easeInOut" }}
-                className="absolute inset-0 w-full h-full"
+                className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
                 <TabsContent value="editorial" className="h-full m-0">
                   <QuestionEditorial />
@@ -394,7 +394,7 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.4, ease: "easeInOut" }}
-                className="absolute inset-0 w-full h-full"
+                className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
                 <TabsContent value="results" className="h-full m-0">
                   <QuestionCodeResults />
@@ -409,7 +409,7 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.4, ease: "easeInOut" }}
-                className="absolute inset-0 w-full h-full"
+                className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
                 <TabsContent value="submissions" className="h-full m-0">
                   <SubmissionTabs />
@@ -424,7 +424,7 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.4, ease: "easeInOut" }}
-                className="absolute inset-0 w-full h-full"
+                className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
                 <TabsContent value="discussion" className="h-full m-0">
                   <DiscussionSection />
