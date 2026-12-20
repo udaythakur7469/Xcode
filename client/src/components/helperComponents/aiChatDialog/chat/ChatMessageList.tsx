@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown } from "lucide-react";
 import { useChatStore, selectVisibleMessages } from "@/features/chatStore";
 import ChatBubble from "./ChatBubble";
 import { ChatMessageListSkeleton } from "./ChatMessageListSkeleton";
+
+const INITIAL_MESSAGE_COUNT = 10;
+const OLDER_MESSAGE_BATCH_SIZE = 20;
+const BOTTOM_SCROLL_THRESHOLD = 80;
 
 type ChatMessageListProps = {
   activeChatId: string | null;
@@ -16,9 +21,18 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   isLoading,
   error,
 }) => {
-  const bottomRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const isInitialLoad = useRef(true);
+  const wasAtBottom = useRef(true);
+  const pendingPrepend = useRef<{
+    chatId: string;
+    scrollHeight: number;
+    scrollTop: number;
+  } | null>(null);
+  const isPrepending = useRef(false);
+  const [visibleMessageCount, setVisibleMessageCount] =
+    useState(INITIAL_MESSAGE_COUNT);
+  const [isAtBottom, setIsAtBottom] = useState(true);
 
   // Subscribe to the flat visible message list derived from activePath + nodeMap
   const messages = useChatStore(selectVisibleMessages);
@@ -32,22 +46,28 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   // True while a search result is being revealed in this chat. While true,
   // every "snap / scroll to bottom" behaviour below stands down so it can't
   // fight the scroll-to-message logic.
-  const isRevealPending = () => {
+  const isRevealPending = useCallback(() => {
     const t = useChatStore.getState().revealTarget;
     return !!t && t.chatId === activeChatId;
-  };
+  }, [activeChatId]);
 
   // Reset initial-load flag whenever the active chat changes
   useLayoutEffect(() => {
     isInitialLoad.current = true;
-    if (containerRef.current && !isRevealPending()) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
-    }
+    wasAtBottom.current = true;
+    pendingPrepend.current = null;
+    isPrepending.current = false;
+    setVisibleMessageCount(INITIAL_MESSAGE_COUNT);
+    setIsAtBottom(true);
   }, [activeChatId]);
 
-  // Snap to bottom before paint on initial load (WhatsApp-like behavior)
+  // Keep the latest message in view on initial load. If rendered content
+  // changes its height just after mounting, keep the initial position aligned
+  // unless the user has already started scrolling through history.
   useLayoutEffect(() => {
-    if (messages.length === 0) return;
+    if (isLoading || messages.length === 0) return;
+    const container = containerRef.current;
+    if (!container) return;
 
     if (isInitialLoad.current) {
       isInitialLoad.current = false;
@@ -56,34 +76,108 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       // scroll on the target message; don't snap to the bottom.
       if (isRevealPending()) return;
 
-      const container = containerRef.current;
-      if (!container) return;
-
-      // First attempt — synchronous snap before paint
       container.scrollTop = container.scrollHeight;
+      wasAtBottom.current = true;
+      setIsAtBottom(true);
 
-      // Second attempt — after all child heights are resolved
-      // MutationObserver catches dynamic content (markdown, code blocks)
-      // that finishes rendering after the initial layout pass
+      let userTookOver = false;
+      const stopFollowing = () => {
+        userTookOver = true;
+        observer.disconnect();
+      };
       const observer = new MutationObserver(() => {
-        container.scrollTop = container.scrollHeight;
+        if (!userTookOver && !isRevealPending()) {
+          container.scrollTop = container.scrollHeight;
+        }
       });
 
       observer.observe(container, { childList: true, subtree: true });
-
-      // Stop observing after 500ms — by then everything has painted
+      container.addEventListener("wheel", stopFollowing, { passive: true });
+      container.addEventListener("touchstart", stopFollowing, { passive: true });
+      container.addEventListener("pointerdown", stopFollowing);
       const timeout = setTimeout(() => observer.disconnect(), 500);
 
       return () => {
         clearTimeout(timeout);
         observer.disconnect();
+        container.removeEventListener("wheel", stopFollowing);
+        container.removeEventListener("touchstart", stopFollowing);
+        container.removeEventListener("pointerdown", stopFollowing);
       };
     }
 
-    // New message after initial load — smooth scroll
+    const prepend = pendingPrepend.current;
+    if (prepend?.chatId === activeChatId) {
+      container.scrollTop =
+        prepend.scrollTop + container.scrollHeight - prepend.scrollHeight;
+      pendingPrepend.current = null;
+      isPrepending.current = false;
+      return;
+    }
+
+    if (prepend) {
+      pendingPrepend.current = null;
+      isPrepending.current = false;
+    }
+
+    // Streaming updates should only follow the latest message if the user was
+    // already at the bottom. Otherwise preserve their place in older history.
     if (isRevealPending()) return;
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages]);
+    if (wasAtBottom.current) {
+      container.scrollTop = container.scrollHeight;
+      setIsAtBottom(true);
+    }
+  }, [activeChatId, isLoading, isRevealPending, messages]);
+
+  useLayoutEffect(() => {
+    const prepend = pendingPrepend.current;
+    const container = containerRef.current;
+    if (!prepend || !container || prepend.chatId !== activeChatId) return;
+
+    container.scrollTop =
+      prepend.scrollTop + container.scrollHeight - prepend.scrollHeight;
+    pendingPrepend.current = null;
+    isPrepending.current = false;
+  }, [activeChatId, visibleMessageCount]);
+
+  const visibleMessages = messages.slice(
+    Math.max(0, messages.length - visibleMessageCount),
+  );
+  const hasOlderMessages = visibleMessages.length < messages.length;
+
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const container = event.currentTarget;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const atBottom = distanceFromBottom <= BOTTOM_SCROLL_THRESHOLD;
+    wasAtBottom.current = atBottom;
+    setIsAtBottom(atBottom);
+
+    if (
+      container.scrollTop <= 48 &&
+      hasOlderMessages &&
+      !isPrepending.current
+    ) {
+      isPrepending.current = true;
+      pendingPrepend.current = {
+        chatId: activeChatId ?? "",
+        scrollHeight: container.scrollHeight,
+        scrollTop: container.scrollTop,
+      };
+      setVisibleMessageCount((count) =>
+        Math.min(count + OLDER_MESSAGE_BATCH_SIZE, messages.length),
+      );
+    }
+  };
+
+  const scrollToLatest = () => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    wasAtBottom.current = true;
+    setIsAtBottom(true);
+  };
 
   // ── Reveal a message chosen from Text Search / Node Search ───────────────
   // Scrolls the target bubble to the vertical centre of the list and flashes
@@ -92,6 +186,18 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   // the instant the user scrolls/touches, so we never fight them.
   useLayoutEffect(() => {
     if (!revealTarget || revealTarget.chatId !== activeChatId) return;
+
+    const messageIndex = messages.findIndex(
+      (message) => message.id === revealTarget.messageId,
+    );
+    if (messageIndex === -1) return;
+
+    const messagesNeeded = messages.length - messageIndex;
+    if (messagesNeeded > visibleMessageCount) {
+      setVisibleMessageCount(messagesNeeded);
+      return;
+    }
+
     const container = containerRef.current;
     if (!container) return;
 
@@ -148,7 +254,14 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       container.removeEventListener("touchstart", stop);
       container.removeEventListener("mousedown", stop);
     };
-  }, [revealTarget, activeChatId, messages, isLoading, clearRevealTarget]);
+  }, [
+    revealTarget,
+    activeChatId,
+    messages,
+    visibleMessageCount,
+    isLoading,
+    clearRevealTarget,
+  ]);
 
   if (error) {
     return (
@@ -189,22 +302,40 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   };
 
   return (
-    <div
-      ref={containerRef}
-      className="h-full overflow-y-auto px-3 py-2"
-      style={{ overscrollBehavior: "contain" }}
-    >
-      {messages.map((msg) => (
-        <ChatBubble
-          key={msg.id}
-          message={msg}
-          isActivePathGenerating={isActivePathGenerating}
-          onRegenerate={handleRegenerate}
-          onEditSave={handleEditSave}
-          chatId={activeChatId}
-        />
-      ))}
-      <div ref={bottomRef} />
+    <div className="relative h-full">
+      <div
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="h-full overflow-y-auto px-3 py-2"
+        style={{ overscrollBehavior: "contain" }}
+      >
+        {hasOlderMessages && (
+          <div className="pb-2 text-center text-[11px] text-zinc-500">
+            Scroll up to load older messages
+          </div>
+        )}
+        {visibleMessages.map((msg) => (
+          <ChatBubble
+            key={msg.id}
+            message={msg}
+            isActivePathGenerating={isActivePathGenerating}
+            onRegenerate={handleRegenerate}
+            onEditSave={handleEditSave}
+            chatId={activeChatId}
+          />
+        ))}
+      </div>
+      {!isAtBottom && (
+        <button
+          type="button"
+          onClick={scrollToLatest}
+          aria-label="Scroll to latest message"
+          title="Scroll to latest message"
+          className="absolute bottom-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-zinc-600 bg-zinc-800 text-zinc-100 shadow-lg transition-colors hover:bg-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
+        >
+          <ArrowDown size={18} />
+        </button>
+      )}
     </div>
   );
 };
