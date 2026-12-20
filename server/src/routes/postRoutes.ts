@@ -18,6 +18,7 @@ import {
   getPosts,
   manageDraftPost,
   postReaction,
+  registerPostView,
   searchPosts,
   updateDraftPost,
   uploadTagsToCloudinary,
@@ -95,8 +96,8 @@ router
   );
 
 /**
- * GET /post/getPosts — paginated post list per problem
- * 60s TTL, tagged by problem.
+ * GET /post/getPosts — paginated post list per problem, in any order
+ * (relevance, newest, oldest, liked, ...). 60s TTL, tagged by problem.
  */
 router.route("/getPosts").get(
   optionalAuthMiddleware,
@@ -108,8 +109,8 @@ router.route("/getPosts").get(
       includeAuth: true,
       keyGenerator: (req: any) => {
         const userId = req.user?.userId || "guest";
-        const { problemTitle, cursor, limit } = req.query;
-        return `posts:${problemTitle}:user:${userId}:cursor:${cursor || ""}:limit:${limit || 10}`;
+        const { problemTitle, cursor, limit, sort } = req.query;
+        return `posts:${problemTitle}:user:${userId}:cursor:${cursor || ""}:limit:${limit || 10}:sort:${sort || "relevance"}`;
       },
     },
   }),
@@ -117,8 +118,8 @@ router.route("/getPosts").get(
 );
 
 /**
- * GET /post/searchPosts — search by title/tag
- * 60s TTL.
+ * GET /post/searchPosts — search by title/tag, optionally inside one problem
+ * and in any order (relevance, newest, oldest, liked, ...). 60s TTL.
  */
 router.route("/searchPosts").get(
   readLimiter,
@@ -127,8 +128,8 @@ router.route("/searchPosts").get(
     autoCache: {
       tags: ["posts:search"],
       keyGenerator: (req: any) => {
-        const { query, cursor, limit } = req.query;
-        return `posts:search:${query}:cursor:${cursor || ""}:limit:${limit || 10}`;
+        const { query, problemTitle, cursor, limit, sort } = req.query;
+        return `posts:search:${problemTitle || "all"}:${query}:cursor:${cursor || ""}:limit:${limit || 10}:sort:${sort || "relevance"}`;
       },
     },
   }),
@@ -259,6 +260,19 @@ router.route("/getPostDataById").get(
   }),
   getPostById,
 );
+
+/**
+ * POST /post/registerView — counts one view of a post (see registerPostView).
+ * Never cached, and open to guests so views from logged-out readers count.
+ */
+router
+  .route("/registerView")
+  .post(
+    optionalAuthMiddleware,
+    readLimiter,
+    cacheMiddleware(redis, { strategy: "none" }),
+    registerPostView,
+  );
 
 router
   .route("/generate")
