@@ -56,7 +56,7 @@ const PostsTags: React.FC<PostsTagsProps> = () => {
       // Trigger search with active tags
       if (newActiveTags.size > 0) {
         const searchQuery = Array.from(newActiveTags).join(" ");
-        searchPosts(searchQuery);
+        searchPosts(searchQuery, problemTitle);
       } else {
         // Clear search if no tags are active
         usePostStore.setState({ searchResults: null });
