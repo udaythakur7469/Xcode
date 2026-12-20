@@ -24,7 +24,7 @@ import QuestionCodeResults from "../questionResults/QuestionResults";
 import { useSubmissionStore } from "@/features/submissionStore";
 import { useCommentPanel } from "@/context/commentPanelContext";
 import { useAiAnalysisPanel } from "@/context/aiAnalysisPanelContext";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 type QuestionTabsProps = {
   showResultsTab?: boolean;
@@ -61,7 +61,6 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
   code,
   language,
 }) => {
-  const router = useRouter();
   const searchParams = useSearchParams();
 
   // previousTab is local state only — used for slide animation direction
@@ -114,11 +113,11 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
       return;
     }
 
-    // Set the destination tab synchronously in a ref so activeTab
-    // snaps directly to newTab without flashing urlResolvedTab first
+    // Set the destination synchronously so activeTab doesn't flash the
+    // previous URL value while Next propagates the native history update.
     pendingTabRef.current = newTab;
     setResultsVisible(false);
-    router.replace(buildTabUrl(newTab));
+    window.history.replaceState(null, "", buildTabUrl(newTab));
   };
 
   // When showResultsTab becomes true, visually switch to results
@@ -260,9 +259,9 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
 
   const slideDirection = getSlideDirection();
   const tabVariants = {
-    enter: { x: slideDirection * 100 + "%", opacity: 1 },
+    enter: (direction: number) => ({ x: direction * 28, opacity: 0 }),
     center: { x: 0, opacity: 1 },
-    exit: { x: slideDirection * -100 + "%", opacity: 1 },
+    exit: (direction: number) => ({ x: direction * -28, opacity: 0 }),
   };
 
   return (
@@ -355,7 +354,11 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
           )}
         </TabsList>
         <div className="relative min-h-0 w-full flex-1 overflow-hidden">
-          <AnimatePresence mode="sync" initial={false}>
+          <AnimatePresence
+            custom={slideDirection}
+            mode="wait"
+            initial={false}
+          >
             {activeTab === "description" && (
               <motion.div
                 key="description"
@@ -363,10 +366,14 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 initial="enter"
                 animate="center"
                 exit="exit"
-                transition={{ duration: 0.4, ease: "easeInOut" }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
-                <TabsContent value="description" className="h-full m-0">
+                <TabsContent
+                  value="description"
+                  forceMount
+                  className="h-full m-0"
+                >
                   <QuestionData code={code} language={language} />
                 </TabsContent>
               </motion.div>
@@ -378,10 +385,14 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 initial="enter"
                 animate="center"
                 exit="exit"
-                transition={{ duration: 0.4, ease: "easeInOut" }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
-                <TabsContent value="editorial" className="h-full m-0">
+                <TabsContent
+                  value="editorial"
+                  forceMount
+                  className="h-full m-0"
+                >
                   <QuestionEditorial />
                 </TabsContent>
               </motion.div>
@@ -393,10 +404,10 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 initial="enter"
                 animate="center"
                 exit="exit"
-                transition={{ duration: 0.4, ease: "easeInOut" }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
-                <TabsContent value="results" className="h-full m-0">
+                <TabsContent value="results" forceMount className="h-full m-0">
                   <QuestionCodeResults />
                 </TabsContent>
               </motion.div>
@@ -408,10 +419,14 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 initial="enter"
                 animate="center"
                 exit="exit"
-                transition={{ duration: 0.4, ease: "easeInOut" }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
-                <TabsContent value="submissions" className="h-full m-0">
+                <TabsContent
+                  value="submissions"
+                  forceMount
+                  className="h-full m-0"
+                >
                   <SubmissionTabs />
                 </TabsContent>
               </motion.div>
@@ -423,10 +438,14 @@ const QuestionTabs: React.FC<QuestionTabsProps> = ({
                 initial="enter"
                 animate="center"
                 exit="exit"
-                transition={{ duration: 0.4, ease: "easeInOut" }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 className="absolute inset-x-0 top-0 bottom-3 w-full"
               >
-                <TabsContent value="discussion" className="h-full m-0">
+                <TabsContent
+                  value="discussion"
+                  forceMount
+                  className="h-full m-0"
+                >
                   <DiscussionSection />
                 </TabsContent>
               </motion.div>
