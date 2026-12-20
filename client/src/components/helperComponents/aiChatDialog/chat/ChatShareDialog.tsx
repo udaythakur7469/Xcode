@@ -144,10 +144,11 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
     setLinkCopied(false);
   }, [isOpen]);
 
-  const { sendChatEmail, isSendingChatEmail } = useChatStore();
+  const { sendChatEmail, isSendingChatEmail, isSharingChat } = useChatStore();
 
   const handleCopyLink = async () => {
-    await navigator.clipboard.writeText(shareUrl ?? "");
+    if (!shareUrl) return;
+    await navigator.clipboard.writeText(shareUrl);
     setLinkCopied(true);
     setTimeout(() => setLinkCopied(false), 2500);
   };
@@ -164,9 +165,15 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
       return;
     }
 
-    if (!shareUrl) {
+    if (!chatId || isSharingChat || !shareUrl) {
       setEmailStatus("error");
-      setEmailMessage("Share link is not available yet.");
+      setEmailMessage(
+        !chatId
+          ? "Chat is unavailable."
+          : isSharingChat
+            ? "Creating your share link..."
+            : "Share link is not available yet.",
+      );
       return;
     }
 
@@ -215,12 +222,20 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                   <div
                     className={`flex-1 rounded-md px-3 py-2 text-xs text-white truncate font-mono ${SHARE_LINK_BOX_CLASS}`}
                   >
-                    {shareUrl}
+                    {isSharingChat ? (
+                      <span className="flex items-center gap-2 text-muted-foreground">
+                        <Loader2 size={12} className="animate-spin" />
+                        Creating share link...
+                      </span>
+                    ) : (
+                      shareUrl || "Share link unavailable"
+                    )}
                   </div>
                   <Button
                     size="sm"
                     variant={linkCopied ? "outline" : "secondary"}
                     onClick={handleCopyLink}
+                    disabled={isSharingChat || !shareUrl}
                     className={`shrink-0 gap-1.5 text-xs ${linkCopied ? SHARE_COPY_BUTTON_CLASS : SHARE_COPY_BUTTON_CLASS}`}
                   >
                     {linkCopied ? (
@@ -252,6 +267,7 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                     <button
                       key={p.id}
                       onClick={() => handleChatSocialShare(p.id)}
+                      disabled={isSharingChat || !shareUrl}
                       className={`flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border text-white text-xs font-medium transition-all duration-150 ${SOCIAL_IDLE_CLASS[p.id]} ${p.color}`}
                     >
                       {p.icon}
@@ -284,14 +300,19 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleSendEmail()}
                     placeholder="friend@example.com"
-                    disabled={isSendingChatEmail}
+                    disabled={isSendingChatEmail || isSharingChat || !shareUrl}
                     className={`flex-1 rounded-md px-3 py-2 text-xs text-white placeholder:text-muted-foreground focus:outline-none transition disabled:opacity-50 ${SHARE_EMAIL_INPUT_CLASS}`}
                   />
                   <Button
                     size="sm"
                     variant="secondary"
                     onClick={handleSendEmail}
-                    disabled={isSendingChatEmail || emailStatus === "success"}
+                    disabled={
+                      isSendingChatEmail ||
+                      isSharingChat ||
+                      !shareUrl ||
+                      emailStatus === "success"
+                    }
                     className={`shrink-0 gap-1.5 text-xs ${SHARE_EMAIL_BUTTON_CLASS}`}
                   >
                     {isSendingChatEmail ? (
