@@ -8,6 +8,9 @@ const ZOOM_MIN = 0.35;
 const ZOOM_MAX = 2;
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+const getViewportCenterFromContentOrigin = (canvas: HTMLDivElement) =>
+  canvas.clientWidth / 2 -
+  (Number.parseFloat(window.getComputedStyle(canvas).paddingLeft) || 0);
 
 interface ZoomRefs {
   canvas: HTMLDivElement | null;
@@ -40,6 +43,7 @@ interface ZoomRefs {
 export function useZoomAnimation(
   refs: React.MutableRefObject<ZoomRefs>,
   baseSizeRef: React.MutableRefObject<{ width: number; height: number; rootPx: number }>,
+  onCenteredChange: (centered: boolean) => void,
 ) {
   const zoomRef = useRef(1);
   // The zoom level the user is heading towards. Wheel events accumulate
@@ -52,6 +56,38 @@ export function useZoomAnimation(
   // reset the easing curve's velocity to zero, which felt steppy/jerky).
   const wheelAnchorRef = useRef({ x: 0, y: 0 });
   const wheelLoopTokenRef = useRef(-1);
+
+  const notifyCenteredChange = useCallback(
+    (zoom: number) => {
+      const { canvas } = refs.current;
+      const base = baseSizeRef.current;
+      if (!canvas || !base.width || !base.height) return;
+
+      const extraSpace =
+        getViewportCenterFromContentOrigin(canvas) - base.rootPx;
+      const centeredScrollLeft =
+        extraSpace > 0
+          ? 0
+          : Math.max(
+              0,
+              Math.min(
+                -extraSpace,
+                Math.max(0, base.width - canvas.clientWidth),
+              ),
+            );
+      onCenteredChange(
+        Math.abs(zoom - 1) < 0.005 &&
+          Math.abs(canvas.scrollLeft - centeredScrollLeft) < 1 &&
+          Math.abs(canvas.scrollTop) < 1,
+      );
+    },
+    [baseSizeRef, onCenteredChange, refs],
+  );
+
+  const checkCentered = useCallback(
+    () => notifyCenteredChange(zoomRef.current),
+    [notifyCenteredChange],
+  );
 
   // Applies scale/size/margin for zoom `z`, then positions the scroll so the
   // diagram point that was under (ax, ay) — canvas-viewport coordinates at
@@ -72,14 +108,16 @@ export function useZoomAnimation(
 
       // Keep the diagram horizontally centred while it is narrower than the
       // viewport (same rule as applyInstant).
-      const extraSpace = canvas.clientWidth / 2 - base.rootPx * z;
+      const extraSpace =
+        getViewportCenterFromContentOrigin(canvas) - base.rootPx * z;
       sizer.style.marginLeft = extraSpace > 0 ? `${extraSpace}px` : "0px";
 
       // Reading offsetLeft/offsetTop forces layout with the new margin/size.
       canvas.scrollLeft = contentX * z + sizer.offsetLeft - ax;
       canvas.scrollTop = contentY * z + sizer.offsetTop - ay;
+      notifyCenteredChange(z);
     },
-    [refs, baseSizeRef],
+    [refs, baseSizeRef, notifyCenteredChange],
   );
 
   const applyInstant = useCallback(
@@ -95,7 +133,7 @@ export function useZoomAnimation(
       sizer.style.width = `${base.width * zoom}px`;
       sizer.style.height = `${base.height * zoom}px`;
 
-      const half = canvas.clientWidth / 2;
+      const half = getViewportCenterFromContentOrigin(canvas);
       const rootVisualX = base.rootPx * zoom;
       const extraSpace = half - rootVisualX;
       if (extraSpace > 0) {
@@ -110,8 +148,9 @@ export function useZoomAnimation(
           behavior: "instant" as ScrollBehavior,
         });
       }
+      notifyCenteredChange(zoom);
     },
-    [refs, baseSizeRef],
+    [refs, baseSizeRef, notifyCenteredChange],
   );
 
   const animateTo = useCallback(
@@ -217,7 +256,8 @@ export function useZoomAnimation(
     targetZoomRef.current = 1;
 
     // Same target-scroll rule as applyInstant at zoom 1.
-    const extraSpace1 = canvas.clientWidth / 2 - base.rootPx;
+    const extraSpace1 =
+      getViewportCenterFromContentOrigin(canvas) - base.rootPx;
     const toLeft =
       extraSpace1 > 0
         ? 0
@@ -234,18 +274,29 @@ export function useZoomAnimation(
       wrap!.style.transform = `scale(${z})`;
       sizer!.style.width = `${base.width * z}px`;
       sizer!.style.height = `${base.height * z}px`;
-      const extra = canvas!.clientWidth / 2 - base.rootPx * z;
+      const extra =
+        getViewportCenterFromContentOrigin(canvas!) - base.rootPx * z;
       sizer!.style.marginLeft = extra > 0 ? `${extra}px` : "0px";
 
       canvas!.scrollLeft = fromLeft + (toLeft - fromLeft) * e;
       canvas!.scrollTop = fromTop + (toTop - fromTop) * e;
       zoomRef.current = z;
+      notifyCenteredChange(z);
 
       if (t < 1) requestAnimationFrame(step);
       else applyInstant(1); // snap to the exact opening state
     }
     requestAnimationFrame(step);
-  }, [refs, baseSizeRef, applyInstant]);
+  }, [refs, baseSizeRef, applyInstant, notifyCenteredChange]);
 
-  return { zoomRef, applyInstant, animateTo, zoomIn, zoomOut, zoomByWheel, recenter };
+  return {
+    zoomRef,
+    applyInstant,
+    animateTo,
+    zoomIn,
+    zoomOut,
+    zoomByWheel,
+    recenter,
+    checkCentered,
+  };
 }
