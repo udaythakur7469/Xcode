@@ -49,10 +49,25 @@ interface CreatePostTags {
   updatedAt: string;
 }
 
+// Orderings of the discussion list. "relevance" is the default: while
+// searching it puts the best match first, otherwise it is the newest-first feed.
+export type PostSort =
+  | "relevance"
+  | "newest"
+  | "oldest"
+  | "liked"
+  | "disliked"
+  | "commented"
+  | "viewed";
+
+export const DEFAULT_POST_SORT: PostSort = "relevance";
+
 interface PaginationMeta {
   nextCursor: number | null;
   hasNextPage: boolean;
   limit: number;
+  // Number of posts (or search results) in the whole list, not only this page
+  total: number;
 }
 
 export interface PostCardData {
@@ -68,6 +83,9 @@ export interface PostCardData {
   likes: number;
   dislikes: number;
   comments: number;
+  views: number;
+  // ISO date string
+  createdAt: string;
   userReaction?: "like" | "dislike" | null;
 }
 
@@ -84,6 +102,9 @@ export interface SearchPostData {
   likes: number;
   dislikes: number;
   comments: number;
+  views: number;
+  // ISO date string
+  createdAt: string;
   userReaction?: "like" | "dislike" | null;
 }
 
@@ -143,6 +164,12 @@ interface PostData {
   searchPagination: PaginationMeta | null;
   isLoadingMoreSearch: boolean;
   activeSearchQuery: string | null;
+  // Problem the active search is limited to, so loading more results and
+  // changing the sort keep searching inside the same discussion
+  activeSearchProblemTitle: string | null;
+  postSort: PostSort;
+  // True while the plain post list is being fetched again in a new order
+  isChangingPostSort: boolean;
   combinedTags: string[] | null;
   isFetchingCombinedTags: boolean;
   combinedTagsError: any | null;
@@ -195,8 +222,10 @@ interface PostData {
   getPostCards: (problemTitle: string) => Promise<void>;
   loadMorePosts: (problemTitle: string) => Promise<void>;
   getDraftPosts: (problemTitle: string) => Promise<void>;
-  searchPosts: (query: string) => Promise<void>;
+  searchPosts: (query: string, problemTitle?: string) => Promise<void>;
   loadMoreSearchResults: () => Promise<void>;
+  changePostSort: (sort: PostSort, problemTitle: string) => Promise<void>;
+  registerPostView: (postId: string) => Promise<void>;
   getCombinedTags: (problemTitle: string) => Promise<void>;
   reactToPost: (postId: string, action: "like" | "dislike") => Promise<void>;
   refreshPostReactions: (postId: string) => Promise<void>;
@@ -268,6 +297,9 @@ export const usePostStore = create<PostData>()((set, get) => ({
   searchPagination: null,
   isLoadingMoreSearch: false,
   activeSearchQuery: null,
+  activeSearchProblemTitle: null,
+  postSort: DEFAULT_POST_SORT,
+  isChangingPostSort: false,
   combinedTags: null,
   isFetchingCombinedTags: false,
   combinedTagsError: null,
@@ -419,7 +451,7 @@ export const usePostStore = create<PostData>()((set, get) => ({
     });
     try {
       const response = await axios.get(`${API_URL}/post/getPosts`, {
-        params: { problemTitle, limit: PAGE_LIMIT },
+        params: { problemTitle, sort: get().postSort, limit: PAGE_LIMIT },
       });
       set({
         getPostCardData: response.data.data.map((p: any) => ({
@@ -446,6 +478,7 @@ export const usePostStore = create<PostData>()((set, get) => ({
       const response = await axios.get(`${API_URL}/post/getPosts`, {
         params: {
           problemTitle,
+          sort: get().postSort,
           cursor: postsPagination.nextCursor,
           limit: PAGE_LIMIT,
         },
@@ -476,7 +509,7 @@ export const usePostStore = create<PostData>()((set, get) => ({
         DraftPosts: response.data.data,
         isGettingDraftPosts: false,
       });
-    } catch (error) {
+    } catch (error: any) {
       const errMsg =
         error?.response?.data?.message || "Error fetching draft posts data";
       set({ DraftPostError: errMsg, isGettingDraftPosts: false });
@@ -485,17 +518,22 @@ export const usePostStore = create<PostData>()((set, get) => ({
     }
   },
 
-  searchPosts: async (query) => {
+  searchPosts: async (query, problemTitle) => {
+    const sort = get().postSort;
     set({
       isSearchingPosts: true,
       searchPostsError: null,
       searchPagination: null,
       activeSearchQuery: query, // KEY: stored here so loadMoreSearchResults can read it
+      activeSearchProblemTitle: problemTitle ?? null,
     });
     try {
       const response = await axios.get(`${API_URL}/post/searchPosts`, {
-        params: { query, limit: PAGE_LIMIT },
+        params: { query, problemTitle, sort, limit: PAGE_LIMIT },
       });
+      // The sort was changed while this request was running. The request for
+      // the new sort is the one that fills the list and ends the loading state.
+      if (get().postSort !== sort) return;
       set({
         searchResults: response.data.data.map((p: any) => ({
           ...p,
@@ -521,6 +559,8 @@ export const usePostStore = create<PostData>()((set, get) => ({
       isLoadingMoreSearch,
       searchResults,
       activeSearchQuery,
+      activeSearchProblemTitle,
+      postSort,
     } = get();
     if (
       isLoadingMoreSearch ||
@@ -534,6 +574,8 @@ export const usePostStore = create<PostData>()((set, get) => ({
       const response = await axios.get(`${API_URL}/post/searchPosts`, {
         params: {
           query: activeSearchQuery,
+          problemTitle: activeSearchProblemTitle ?? undefined,
+          sort: postSort,
           cursor: searchPagination.nextCursor,
           limit: PAGE_LIMIT,
         },
@@ -549,6 +591,65 @@ export const usePostStore = create<PostData>()((set, get) => ({
       });
     } catch (error: any) {
       set({ isLoadingMoreSearch: false });
+    }
+  },
+
+  changePostSort: async (sort, problemTitle) => {
+    if (get().postSort === sort) return;
+    set({ postSort: sort });
+
+    // While searching, the search is simply run again in the new order.
+    // A search counts as live only while its results are shown (or being
+    // fetched): clearing the tag chips empties searchResults but leaves the
+    // old query behind.
+    const {
+      activeSearchQuery,
+      activeSearchProblemTitle,
+      searchResults,
+      isSearchingPosts,
+    } = get();
+    if (activeSearchQuery && (searchResults !== null || isSearchingPosts)) {
+      await get().searchPosts(
+        activeSearchQuery,
+        activeSearchProblemTitle ?? problemTitle,
+      );
+      return;
+    }
+
+    set({
+      isChangingPostSort: true,
+      postCardError: null,
+      postsPagination: null,
+    });
+    try {
+      const response = await axios.get(`${API_URL}/post/getPosts`, {
+        params: { problemTitle, sort, limit: PAGE_LIMIT },
+      });
+      // Another sort was picked meanwhile: that request owns the list now
+      if (get().postSort !== sort) return;
+      set({
+        getPostCardData: response.data.data.map((p: any) => ({
+          ...p,
+          id: String(p.id),
+        })),
+        postsPagination: response.data.pagination,
+        isChangingPostSort: false,
+      });
+    } catch (error: any) {
+      if (get().postSort !== sort) return;
+      const errMsg =
+        error?.response?.data?.message || "Error fetching post card data";
+      set({ postCardError: errMsg, isChangingPostSort: false });
+    }
+  },
+
+  // Counts one view of a post for the "Most viewed" sort. Nothing in the UI
+  // depends on the result, so a failure is ignored.
+  registerPostView: async (postId) => {
+    try {
+      await axios.post(`${API_URL}/post/registerView`, { postId });
+    } catch (error) {
+      console.error("Could not register the post view:", error);
     }
   },
 
