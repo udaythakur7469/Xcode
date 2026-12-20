@@ -18,9 +18,32 @@ export const useChatShareDialog = () => {
   const entry = useUrlDialogStore((state) => state.active.chatShare);
 
   const openChatShare = useCallback(
-    (chatId: string, shareUrl: string) =>
-      open("chatShare", chatId, { data: { shareUrl } }),
+    (chatId: string, shareUrl: string | null = null) =>
+      open(
+        "chatShare",
+        chatId,
+        shareUrl ? { data: { shareUrl } } : {},
+      ),
     [open],
+  );
+
+  const updateChatShareUrl = useCallback(
+    (chatId: string, shareUrl: string) => {
+      if (useUrlDialogStore.getState().active.chatShare?.value !== chatId) {
+        return;
+      }
+      openChatShare(chatId, shareUrl);
+    },
+    [openChatShare],
+  );
+
+  const closeChatShareForChat = useCallback(
+    (chatId: string) => {
+      if (useUrlDialogStore.getState().active.chatShare?.value === chatId) {
+        close("chatShare");
+      }
+    },
+    [close],
   );
 
   const closeChatShare = useCallback(() => close("chatShare"), [close]);
@@ -30,6 +53,8 @@ export const useChatShareDialog = () => {
     chatShareChatId: entry?.value ?? null,
     chatShareUrl: entry?.data.shareUrl ?? null,
     openChatShare,
+    updateChatShareUrl,
+    closeChatShareForChat,
     closeChatShare,
   };
 };
