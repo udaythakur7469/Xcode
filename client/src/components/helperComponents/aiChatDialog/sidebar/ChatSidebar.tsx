@@ -1,20 +1,40 @@
 "use client";
 
-import React from "react";
-import { MessageCirclePlus, Share2, Trash2 } from "lucide-react";
-import { getChatsResponse } from "@/features/chatStore";
-import { MoonLoader } from "react-spinners";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Check,
+  LoaderCircle,
+  MessageCirclePlus,
+  MoreVertical,
+  Pencil,
+  Share2,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { ChatListItem } from "@/features/chatStore";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "sonner";
 import { ChatSidebarSkeleton } from "./ChatSidebarSkeleton";
 
 type ChatSidebarProps = {
-  chats?: getChatsResponse[];
+  chats?: ChatListItem[];
   activeChatId: string | null;
   onSelectChat: (chatId: string) => void;
   onNewChat: () => void;
   isLoading?: boolean;
   onDeleteChat: (chatId: string) => void;
-  // New prop: called when the share icon is clicked on the active chat row.
   onShareChat: (chatId: string) => void;
+  onRenameChat: (chatId: string, title: string) => Promise<void>;
+  onLoadMoreChats: () => Promise<void>;
+  hasMoreChats: boolean;
+  isLoadingMoreChats: boolean;
+  chatListPageError: string | null;
   isSharingChat: boolean;
   gettingChatsError: string | null;
 };
@@ -27,20 +47,102 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   isLoading = false,
   onDeleteChat,
   onShareChat,
-  isSharingChat=false,
+  onRenameChat,
+  onLoadMoreChats,
+  hasMoreChats,
+  isLoadingMoreChats,
+  chatListPageError,
+  isSharingChat = false,
   gettingChatsError,
 }) => {
+  const [editingChatId, setEditingChatId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [savingChatId, setSavingChatId] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+
+  const handleLoadMore = useCallback(() => {
+    void onLoadMoreChats().catch((error) => {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to load more chats",
+      );
+    });
+  }, [onLoadMoreChats]);
+
+  useEffect(() => {
+    const root = listRef.current;
+    const sentinel = loadMoreSentinelRef.current;
+    if (
+      !root ||
+      !sentinel ||
+      !hasMoreChats ||
+      isLoading ||
+      isLoadingMoreChats ||
+      chatListPageError
+    ) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) handleLoadMore();
+      },
+      { root, rootMargin: "96px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    chats?.length,
+    chatListPageError,
+    handleLoadMore,
+    hasMoreChats,
+    isLoading,
+    isLoadingMoreChats,
+  ]);
+
+  const startRenaming = (chat: ChatListItem) => {
+    setEditingChatId(chat.id);
+    setTitleDraft(chat.title || "");
+  };
+
+  const cancelRenaming = () => {
+    setEditingChatId(null);
+    setTitleDraft("");
+  };
+
+  const saveRename = async (chatId: string) => {
+    const title = titleDraft.trim();
+    if (!title || savingChatId) return;
+
+    setSavingChatId(chatId);
+    try {
+      await onRenameChat(chatId, title);
+      setEditingChatId(null);
+      setTitleDraft("");
+      toast.success("Chat renamed");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to rename chat",
+      );
+    } finally {
+      setSavingChatId(null);
+    }
+  };
+
   return (
     <div className="h-full w-full flex flex-col">
       <div
         className="flex flex-row items-center justify-center gap-x-3 text-lg border rounded-2xl p-2 my-2 mx-10 bg-green-600 cursor-pointer select-none"
-        onClick={onNewChat}
+        onClick={() => {
+          cancelRenaming();
+          onNewChat();
+        }}
       >
         <MessageCirclePlus />
         New Chat
       </div>
-      {/* Chat List */}
       <div
+        ref={listRef}
         className="flex-1 overflow-y-auto px-2"
         style={{ overscrollBehavior: "contain" }}
       >
@@ -55,62 +157,167 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
             No chats yet
           </div>
         ) : (
-          chats?.map((chat) => (
-            <div
-              key={chat.id}
-              onClick={() => onSelectChat(chat.id)}
-              className={`
-                p-3
-                my-2
-                rounded-lg
-                cursor-pointer
-                text-sm
-                transition-colors
-                border
-                flex flex-row items-center justify-between
-                ${
-                  activeChatId === chat.id
-                    ? "bg-green-600"
-                    : "hover:bg-zinc-600"
-                }
-              `}
-            >
-              <div className="truncate flex-1" title={chat.title}>
-                {chat.title || "New Chat"}
-              </div>
+          <>
+            {chats?.map((chat) => {
+            const isEditing = editingChatId === chat.id;
+            const isSaving = savingChatId === chat.id;
 
-              {/* Share + Delete — only visible on the active chat row */}
-              {activeChatId === chat.id ? (
-                <div className="flex items-center gap-1.5 flex-shrink-0 ml-2">
-                  {/* Share icon — left of delete, stopPropagation prevents
-                      the parent onClick from also triggering onSelectChat */}
-
-                  {isSharingChat ? (
-                    <MoonLoader size={15} color="#ffffff" />
-                  ) : (
-                    <Share2
-                      size={15}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onShareChat(chat.id);
+            return (
+              <div
+                key={chat.id}
+                onClick={() => {
+                  if (editingChatId && editingChatId !== chat.id) {
+                    cancelRenaming();
+                  }
+                  onSelectChat(chat.id);
+                }}
+                className={`
+                  group p-2 my-2 rounded-lg cursor-pointer text-sm
+                  transition-colors border flex flex-row items-center gap-1
+                  ${
+                    activeChatId === chat.id
+                      ? "bg-green-600"
+                      : "hover:bg-zinc-600"
+                  }
+                `}
+              >
+                {isEditing ? (
+                  <div
+                    className="flex min-w-0 flex-1 items-center gap-1"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <input
+                      autoFocus
+                      aria-label="Rename chat"
+                      maxLength={100}
+                      value={titleDraft}
+                      disabled={isSaving}
+                      onChange={(event) => setTitleDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        event.stopPropagation();
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void saveRename(chat.id);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          cancelRenaming();
+                        }
                       }}
-                      className="hover:text-green-300 transition-colors cursor-pointer"
-                      title="Share this chat"
+                      className="min-w-0 flex-1 rounded bg-zinc-900/70 px-1.5 py-1 text-sm text-white outline-none ring-1 ring-white/30 focus:ring-green-400"
                     />
-                  )}
-                  <Trash2
-                    size={15}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteChat(chat.id);
-                    }}
-                    className="hover:text-red-500 transition-colors cursor-pointer"
-                    title="Delete this chat"
-                  />
-                </div>
-              ) : null}
-            </div>
-          ))
+                    <button
+                      type="button"
+                      aria-label="Save chat title"
+                      title="Save"
+                      disabled={!titleDraft.trim() || isSaving}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void saveRename(chat.id);
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-white/10 disabled:opacity-40"
+                    >
+                      {isSaving ? (
+                        <LoaderCircle size={15} className="animate-spin" />
+                      ) : (
+                        <Check size={15} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Cancel chat rename"
+                      title="Cancel"
+                      disabled={isSaving}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        cancelRenaming();
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-white/10 disabled:opacity-40"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="min-w-0 flex-1 truncate" title={chat.title}>
+                      {chat.title || "New Chat"}
+                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={`Actions for ${chat.title || "New Chat"}`}
+                          title="Chat actions"
+                          onClick={(event) => event.stopPropagation()}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:bg-white/10 hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <MoreVertical size={17} />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        className="min-w-36 border-zinc-700 bg-zinc-900 text-white"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <DropdownMenuItem
+                          onSelect={() => startRenaming(chat)}
+                          className="cursor-pointer focus:bg-zinc-700"
+                        >
+                          <Pencil size={15} />
+                          Rename
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={isSharingChat}
+                          onSelect={() => onShareChat(chat.id)}
+                          className="cursor-pointer focus:bg-zinc-700"
+                        >
+                          {isSharingChat ? (
+                            <LoaderCircle size={15} className="animate-spin" />
+                          ) : (
+                            <Share2 size={15} />
+                          )}
+                          Share
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator className="bg-zinc-700" />
+                        <DropdownMenuItem
+                          onSelect={() => onDeleteChat(chat.id)}
+                          className="cursor-pointer text-red-400 focus:bg-red-950 focus:text-red-300"
+                        >
+                          <Trash2 size={15} />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                )}
+              </div>
+            );
+            })}
+            {hasMoreChats && (
+              <div
+                ref={loadMoreSentinelRef}
+                className="flex min-h-10 items-center justify-center gap-2 py-2 text-xs text-zinc-400"
+                aria-live="polite"
+              >
+                {isLoadingMoreChats ? (
+                  <>
+                    <LoaderCircle size={14} className="animate-spin" />
+                    Loading more chats...
+                  </>
+                ) : chatListPageError ? (
+                  <>
+                    <span>{chatListPageError}</span>
+                    <button
+                      type="button"
+                      onClick={handleLoadMore}
+                      className="underline underline-offset-2 hover:text-white"
+                    >
+                      Retry
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
