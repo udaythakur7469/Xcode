@@ -1,5 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ResizableHandle,
@@ -129,6 +134,9 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
   const [shouldMaximizeVertical, setShouldMaximizeVertical] = useState(false);
   const [horizontalSizes, setHorizontalSizes] = useState([50, 50]);
   const [shouldResetLayout, setShouldResetLayout] = useState(false);
+  const isLeftPanelCollapsed = horizontalSizes[0] <= 0.5;
+  const isRightPanelCollapsed = horizontalSizes[1] <= 0.5;
+  const isTestCasesPanelMaximized = verticalSizes[1] >= 99.5;
 
   // Outer relative wrapper (contains ResizablePanelGroup + both overlays) —
   // the containing block both overlays are positioned against.
@@ -176,6 +184,16 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
   const [isCommentPanelVisible, setIsCommentPanelVisible] =
     useState(isCommentPanelOpen);
 
+  const shouldMeasureOverlayPositionRef = useRef(false);
+  shouldMeasureOverlayPositionRef.current =
+    isAiPanelOpen ||
+    isCommentPanelOpen ||
+    isAiPanelVisible ||
+    isCommentPanelVisible;
+  const overlayAnimationTimeoutRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+
   useEffect(() => {
     if (isAiPanelOpen) setIsAiPanelVisible(true);
   }, [isAiPanelOpen]);
@@ -186,41 +204,32 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
   // Measures the right panel's real position/size and keeps the two state
   // values above in sync.
   //
-  // Called from TWO places, deliberately:
-  //  1. Synchronously from handleHorizontalLayoutChange below — the path
-  //     that actually matters. react-resizable-panels invokes onLayout in
-  //     the SAME synchronous call stack as the DOM style change, for both
-  //     a manual drag AND every rAF tick of animateResize (Maximize/
-  //     Minimize/Reset). Measuring here means the overlay updates in the
-  //     exact same frame the real panel moved.
-  //  2. As a ResizeObserver fallback below — for size changes that do NOT
-  //     go through onLayout, e.g. the browser window itself resizing.
-  //
-  // Why the fallback alone caused visible trailing: ResizeObserver is
-  // specced to fire one animation frame AFTER the DOM change it reports,
-  // never in the same frame. Relying on it for drag/animateResize meant
-  // the overlay was always exactly one frame behind the real panel edge.
-  // Calling measure() directly from onLayout removes that delay entirely.
-  const measure = () => {
-    if (!panelGroupContainerRef.current || !rightPanelDomRef.current) return;
+  // Measure from onLayout for panel changes and ResizeObserver for external
+  // size changes. Skip these updates while both overlays are hidden so
+  // normal panel animations don't rerender the full panel tree each frame.
+  const measure = useCallback(() => {
+    if (
+      !shouldMeasureOverlayPositionRef.current ||
+      !panelGroupContainerRef.current ||
+      !rightPanelDomRef.current
+    ) {
+      return;
+    }
+
     const groupRect = panelGroupContainerRef.current.getBoundingClientRect();
     const rightRect = rightPanelDomRef.current.getBoundingClientRect();
-    // flushSync forces this re-render (and browser paint) to happen in the
-    // SAME frame the real panel's size just changed in.
-    flushSync(() => {
-      setOverlayPositionAnimated(false);
-      setRightPanelLeftPx(rightRect.left - groupRect.left);
-      setPanelGroupWidthPx(groupRect.width);
-    });
-  };
+    setOverlayPositionAnimated(false);
+    setRightPanelLeftPx(rightRect.left - groupRect.left);
+    setPanelGroupWidthPx(groupRect.width);
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [measure]);
 
   useEffect(() => {
-    measure();
-
-    // Fallback only — covers size changes NOT caused by our own drag or
-    // animateResize handlers, e.g. the browser window resizing. Every
-    // resize WE cause is already covered synchronously via
-    // handleHorizontalLayoutChange calling measure() directly.
+    // Covers size changes not reported by handleHorizontalLayoutChange,
+    // such as resizing the browser window.
     const resizeObserver = new ResizeObserver(measure);
     if (rightPanelDomRef.current)
       resizeObserver.observe(rightPanelDomRef.current);
@@ -241,25 +250,43 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
     isAiPanelFullscreen,
     isCommentPanelFullscreen,
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = prevOverlayFlagsRef.current;
     const changed =
       prev.isAiPanelOpen !== isAiPanelOpen ||
       prev.isCommentPanelOpen !== isCommentPanelOpen ||
       prev.isAiPanelFullscreen !== isAiPanelFullscreen ||
       prev.isCommentPanelFullscreen !== isCommentPanelFullscreen;
-    if (changed) setOverlayPositionAnimated(true);
+    if (changed) {
+      measure();
+      setOverlayPositionAnimated(true);
+
+      if (overlayAnimationTimeoutRef.current) {
+        clearTimeout(overlayAnimationTimeoutRef.current);
+      }
+      overlayAnimationTimeoutRef.current = setTimeout(() => {
+        setOverlayPositionAnimated(false);
+        overlayAnimationTimeoutRef.current = null;
+      }, 500);
+    }
     prevOverlayFlagsRef.current = {
       isAiPanelOpen,
       isCommentPanelOpen,
       isAiPanelFullscreen,
       isCommentPanelFullscreen,
     };
+    return () => {
+      if (overlayAnimationTimeoutRef.current) {
+        clearTimeout(overlayAnimationTimeoutRef.current);
+        overlayAnimationTimeoutRef.current = null;
+      }
+    };
   }, [
     isAiPanelOpen,
     isCommentPanelOpen,
     isAiPanelFullscreen,
     isCommentPanelFullscreen,
+    measure,
   ]);
 
   // Mutual exclusion: opening one of these two right-panel overlays must
@@ -717,16 +744,11 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
   };
 
   const handleHorizontalLayoutChange = (sizes: number[]) => {
-    // Track the overlay's position in the SAME synchronous call stack as
-    // this real size change — covers both manual drag and every rAF tick
-    // of the animateResize loop (Maximize/Minimize/Reset). Must run
-    // unconditionally, even while isAnimatingRef.current is true — that's
-    // exactly the case where the one-frame ResizeObserver delay was most
-    // visible as trailing.
+    // Keep an open overlay aligned with panel changes. measure() skips the
+    // update entirely while both overlays are hidden.
     measure();
 
-    // Ignore maximize-state bookkeeping during programmatic animations —
-    // unrelated to overlay tracking, kept as before.
+    // Ignore maximize-state bookkeeping during programmatic animations.
     if (isAnimatingRef.current) return;
 
     setHorizontalSizes(sizes);
@@ -760,7 +782,13 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
           defaultSize={50}
           minSize={0}
           maxSize={100}
-          className="mr-1 rounded-lg border"
+          className={
+            isLeftPanelCollapsed
+              ? "border-0 m-0"
+              : isRightPanelCollapsed
+                ? "rounded-lg border"
+                : "mr-1 rounded-lg border"
+          }
         >
           <div className="flex h-full items-center justify-center">
             <QuestionTabs
@@ -776,7 +804,11 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
         </ResizablePanel>
 
         {/* Resizable Handle */}
-        <div className="flex justify-center items-center w-1 hover:bg-green-600 rounded-md">
+        <div
+          className={`flex justify-center items-center w-1 hover:bg-green-600 rounded-md ${
+            isLeftPanelCollapsed || isRightPanelCollapsed ? "hidden" : ""
+          }`}
+        >
           <ResizableHandle withHandle />
         </div>
 
@@ -803,7 +835,11 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
                 defaultSize={93}
                 minSize={0}
                 maxSize={93}
-                className="ml-1 mb-1 rounded-lg border"
+                className={
+                  isRightPanelCollapsed || isTestCasesPanelMaximized
+                    ? "border-0 m-0"
+                    : "ml-1 mb-1 rounded-lg border"
+                }
               >
                 <div className="flex h-full items-center justify-center">
                   <CodeEditor
@@ -820,7 +856,13 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
               </ResizablePanel>
 
               {/* Resizable Handle */}
-              <div className="h-1 hover:bg-green-600 rounded-md ml-1">
+              <div
+                className={`h-1 hover:bg-green-600 rounded-md ml-1 ${
+                  isRightPanelCollapsed || isTestCasesPanelMaximized
+                    ? "hidden"
+                    : ""
+                }`}
+              >
                 <ResizableHandle withHandle />
               </div>
 
@@ -830,7 +872,13 @@ const ResizablePanels: React.FC<ResizablePanelsProps> = ({
                 defaultSize={7}
                 maxSize={100}
                 minSize={7}
-                className="ml-1 mt-1 rounded-lg border"
+                className={
+                  isRightPanelCollapsed
+                    ? "border-0 m-0"
+                    : isTestCasesPanelMaximized
+                      ? "ml-1 rounded-lg border"
+                      : "ml-1 mt-1 rounded-lg border"
+                }
               >
                 <div className="flex h-full items-center justify-center">
                   <TestCasesTabs
