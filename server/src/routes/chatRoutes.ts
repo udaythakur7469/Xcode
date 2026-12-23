@@ -3,6 +3,7 @@ import { optionalAuthMiddleware } from "../middlewares/optionalAuthMiddleware.js
 import {
   createChat,
   deleteChat,
+  updateChatTitle,
   getChats,
   getMessages,
   sendMessage,
@@ -26,6 +27,7 @@ const router = express.Router();
 // ── Existing routes (unchanged) ──────────────────────────────────────────────
 router.route("/createChat").post(optionalAuthMiddleware, createChat);
 router.route("/deleteChat").delete(optionalAuthMiddleware, deleteChat);
+router.route("/title").patch(optionalAuthMiddleware, updateChatTitle);
 router
   .route("/sendMessage")
   .post(optionalAuthMiddleware, contestChatGuard, sendMessage);
@@ -38,7 +40,9 @@ router.route("/message/:messageId").get(optionalAuthMiddleware, getMessageById);
 
 // POST /chat/branch
 // Creates a new branch (edit or regenerate). Replaces the old regenerate: true path.
-router.route("/branch").post(optionalAuthMiddleware, contestChatGuard, createBranch);
+router
+  .route("/branch")
+  .post(optionalAuthMiddleware, contestChatGuard, createBranch);
 
 // PATCH /chat/activePath
 // Persists the active path when the user navigates between branches.
@@ -69,6 +73,6 @@ router.route("/shared/:shareId").get(readLimiter, getSharedChat);
 // POST /api/chatShare/fork — auth required, forks snapshot into user's chats
 router.route("/fork").post(authMiddleware, readLimiter, forkSharedChat);
 
-router.post("/email", sendChatEmail);
+router.post("/email", authMiddleware, readLimiter, sendChatEmail);
 
 export default router;

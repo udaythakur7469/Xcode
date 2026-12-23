@@ -7,8 +7,6 @@ import {
 } from "@/components/ui/problem-detail-menubar";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  ChevronLeft,
-  ChevronRight,
   CloudUpload,
   Keyboard,
   LayoutDashboard,
@@ -22,10 +20,8 @@ import {
 } from "@/components/ui/logout-dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import AccountDropDown from "@/components/landingPage/helperComponents/AccountDropDown";
-import LogoutDialog from "@/components/landingPage/helperComponents/LogoutDialog";
 import { useUserStore } from "@/features/userStore";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import Timer, { TimerRef } from "./Timer";
 import LayoutDropdown from "./LayoutDropdown";
 import {
@@ -38,14 +34,15 @@ import { useSubmissionStore } from "@/features/submissionStore";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import ShortcutDialog from "./shortcuts/ShortcutDialog";
 import NotesButton from "./stickyNotesSystem/StickyNotesButton";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
 import { useProblemStore } from "@/features/problemStore";
+import ProblemNavArrows from "./problemNavigation/ProblemNavArrows";
 
 type ProblemNavbarProps = {
   onResetLayout?: () => void;
   onRunCode?: () => void;
   onSubmitCode?: () => void;
   onToggleSidebar?: () => void;
+  isSidebarOpen?: boolean;
   code: string;
   language: string;
 };
@@ -55,6 +52,7 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
   onRunCode,
   onSubmitCode,
   onToggleSidebar,
+  isSidebarOpen = false,
   code,
   language,
 }) => {
@@ -62,22 +60,14 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
   const searchParams = useSearchParams();
   const problemTitle = searchParams.get("title");
 
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
   const [isShortcutDialogOpen, setIsShortcutDialogOpen] = useState(false);
-  // Controlled so logging out can close this alongside the LogoutDialog
-  // instead of leaving it open underneath - see AccountDropDown's
-  // onOpenLogout prop.
-  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-  // Rendered unconditionally below (outside the isUserAuthenticated
-  // branch), independent of the dropdown's own open state - see
-  // AccountDropDown.tsx for why LogoutDialog moved out of there.
-  const [isLogoutOpen, setIsLogoutOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] =
-    useState<boolean>(false);
   const timerRef = useRef<TimerRef>(null);
 
-  const { checkAuth, userData, isUserAuthenticated } = useUserStore();
+  // The login / signup / forgot-password / logout dialogs are rendered once
+  // for the whole app by AuthDialogHost - this just asks it to open them.
+  const { openLogin, openLogout } = useAuthDialog();
+
+  const { userData, isUserAuthenticated } = useUserStore();
   const { runCode, isRunningCode, submitCode, isSubmittingCode } =
     useSubmissionStore();
   const { refreshProblemLikesAndDislikes } = useProblemStore();
@@ -235,19 +225,17 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
               />
             </div>
             <div className="flex space-x-2 h-full items-center">
-              <div
-                className="flex justify-center items-center rounded-md px-2 bg-secondary h-8 cursor-pointer bg-red-500"
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={isSidebarOpen}
+                className="flex justify-center items-center rounded-md px-2 bg-secondary h-8 cursor-pointer hover:bg-secondary/80"
                 onClick={handleProblemListClick}
               >
                 <List className="mr-2 h-4 w-4 " />
                 Problem List
-              </div>
-              <div className="flex justify-center items-center rounded-md px-1 bg-secondary h-8 w-8 cursor-pointer">
-                <ChevronLeft className="h-4 w-4" />
-              </div>
-              <div className="flex justify-center items-center rounded-md px-1 bg-secondary h-8 w-8 cursor-pointer">
-                <ChevronRight className="h-4 w-4" />
-              </div>
+              </button>
+              <ProblemNavArrows problemTitle={problemTitle} />
             </div>
           </MenubarMenu>
         </div>
@@ -367,7 +355,7 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
               </Dialog>
               <MenubarMenu>
                 {isUserAuthenticated ? (
-                  <DropdownMenu open={isAccountMenuOpen} onOpenChange={setIsAccountMenuOpen}>
+                  <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <div className="cursor-pointer">
                         <Avatar className="h-8 w-8">
@@ -376,12 +364,12 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
                         </Avatar>
                       </div>
                     </DropdownMenuTrigger>
-                    <AccountDropDown onOpenLogout={() => setIsLogoutOpen(true)} />
+                    <AccountDropDown onOpenLogout={() => openLogout()} />
                   </DropdownMenu>
                 ) : (
                   <MenubarTrigger
                     className="h-8 text-base flex justify-center items-center rounded-md bg-secondary px-2"
-                    onClick={() => setIsLoginOpen(true)}
+                    onClick={() => openLogin()}
                   >
                     Login
                   </MenubarTrigger>
@@ -391,49 +379,6 @@ const ProblemNavbar: React.FC<ProblemNavbarProps> = ({
           </MenubarMenu>
         </div>
       </Menubar>
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      {/* Signup Dialog */}
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
-
-      {/* Logout dialog — rendered unconditionally, independent of
-          isUserAuthenticated, so clearUser() flipping that flag on
-          successful logout can never unmount this mid-flow. */}
-      <Dialog open={isLogoutOpen} onOpenChange={setIsLogoutOpen}>
-        <LogoutDialog
-          onClose={() => setIsLogoutOpen(false)}
-          onLoggedOut={() => setIsAccountMenuOpen(false)}
-        />
-      </Dialog>
     </>
   );
 };

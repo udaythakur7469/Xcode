@@ -16,13 +16,10 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import { useUserStore } from "@/features/userStore";
+import { useStickyNotesShortcut } from "@/hooks/useStickyNotesShortcut";
 import NotesDropdown from "./NotesDropdown";
-import {
-  flushAllPendingSaves,
-  useStickyNoteStore,
-} from "@/features/stickyNotesStore";
+import { useStickyNoteStore } from "@/features/stickyNotesStore";
 import { StickyNote } from "@/types/stickyNotes";
-import StickyNoteDialog from "./StickyNotesDialog";
 
 const MAX_OPEN_NOTES = 10;
 
@@ -36,7 +33,6 @@ const NotesButton: React.FC = () => {
   const {
     notes,
     openNoteIds,
-    tempIdMap,
     initializeStore,
     createNote,
     openNote,
@@ -61,27 +57,6 @@ const NotesButton: React.FC = () => {
       });
     }
   }, [isUserAuthenticated, isInitialized, migrateGuestNotes]);
-
-  // ── Force flush pending saves on tab close ────────────────
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        flushAllPendingSaves();
-      }
-    };
-
-    const handleBeforeUnload = () => {
-      flushAllPendingSaves();
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("beforeunload", handleBeforeUnload);
-
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, []);
 
   // ── Close dropdown on outside click ──────────────────────
   useEffect(() => {
@@ -137,15 +112,21 @@ const NotesButton: React.FC = () => {
     openNote(note.id);
   };
 
-  // ── Open notes (the visible floating ones) ────────────────
-  const openNotes = openNoteIds
-    .map((id) => {
-      const resolvedId = tempIdMap[id] ?? id;
-      return notes.find((n) => n.id === resolvedId);
-    })
-    .filter(Boolean) as StickyNote[];
-
   const openCount = openNoteIds.length;
+
+  // Alt + S always starts a new note and never opens the notes list. At the
+  // 10-note limit it shows the same error toast as the "New Note" button.
+  useStickyNotesShortcut(handleNewNote);
+
+  // Esc closes the notes list
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDropdownOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dropdownOpen]);
 
   return (
     <>
@@ -184,22 +165,8 @@ const NotesButton: React.FC = () => {
           </div>
         )}
       </div>
-
-      {/* ── Render all open floating sticky note dialogs ── */}
-      {openNoteIds.map((id) => {
-        const resolvedId = tempIdMap[id] ?? id;
-        const note = notes.find((n) => n.id === resolvedId);
-        if (!note) return null;
-        return (
-          <StickyNoteDialog
-            key={id}
-            note={note}
-            isAuthenticated={isUserAuthenticated}
-          />
-        );
-      })}
     </>
   );
-};
+};;;
 
 export default NotesButton;

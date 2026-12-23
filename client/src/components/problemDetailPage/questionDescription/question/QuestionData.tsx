@@ -10,7 +10,6 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import HintsDialog from "../dialogBoxes/hints/HintsDialog";
 import StatsDialog from "../dialogBoxes/StatsDialog";
@@ -46,6 +45,29 @@ type ProblemDetails = {
   dislikes?: number;
 };
 
+// Tinted pill per difficulty. Light and dark variants are separate so the text
+// keeps enough contrast on both themes.
+const DIFFICULTY_STYLES: Record<ProblemDetails["difficulty"], string> = {
+  easy: "bg-green-500/10 text-green-600 dark:text-green-400",
+  medium: "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400",
+  hard: "bg-red-500/10 text-red-600 dark:text-red-400",
+};
+
+// Shared look of every small action chip in the meta row.
+const CHIP_CLASS =
+  "inline-flex h-7 items-center gap-1.5 rounded-full border border-black/10 dark:border-white/10 px-3 text-[12.5px] text-muted-foreground transition-colors hover:border-black/25 dark:hover:border-white/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-glow disabled:cursor-not-allowed disabled:opacity-70";
+
+// The description is stored as one string. Each sentence is shown as its own
+// paragraph. Splitting only happens at ". " / "! " / "? " followed by a capital
+// letter, a digit or an opening quote/bracket, so decimals ("1.5") and
+// abbreviations ("e.g. nums") stay intact.
+const splitDescription = (text: string): string[] =>
+  text
+    .split(/\n+/)
+    .flatMap((block) => block.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/))
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+
 const QuestionData: React.FC<QuestionDataProps> = ({ code, language }) => {
   const searchParams = useSearchParams();
   const problemTitle = searchParams.get("title");
@@ -68,23 +90,40 @@ const QuestionData: React.FC<QuestionDataProps> = ({ code, language }) => {
   const { socket } = useSocket();
 
   useEffect(() => {
+    // Switching problems (arrows / problem list) only changes ?title= on the
+    // same page, so this component is NOT remounted and this effect is the
+    // only place that can bring its state back to "loading a new problem".
+    // `cancelled` makes sure a slow response for a problem the user has
+    // already left can never overwrite the one they are on now
+    let cancelled = false;
+
     const fetchProblemDetails = async () => {
       if (!problemTitle) {
         setError("Title is required");
         setIsLoading(false);
         return;
       }
+      setIsLoading(true);
+      setError(null);
       try {
         const problemDetails = await getProblemByTitle(problemTitle);
-        setProblem(problemDetails);
-      } catch (error: any) {
-        setError(error.message);
+        if (!cancelled) setProblem(problemDetails as ProblemDetails);
+      } catch (error) {
+        if (!cancelled) {
+          setError(
+            error instanceof Error ? error.message : "Failed to load problem",
+          );
+        }
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
     fetchProblemDetails();
     resetHints();
+
+    return () => {
+      cancelled = true;
+    };
   }, [problemTitle, getProblemByTitle, resetHints]);
 
   useEffect(() => {
@@ -133,80 +172,66 @@ const QuestionData: React.FC<QuestionDataProps> = ({ code, language }) => {
   };
 
   if (error) {
-    return <div className="text-red-500 text-center">{error}</div>;
+    return <div className="p-6 text-center text-red-500">{error}</div>;
   }
 
   return (
     <div className="h-full w-full overflow-y-auto">
       {isLoading ? (
         <QuestionDataSkeleton />
-      ) : error ? (
-        <div className="text-red-500 text-center">{error}</div>
       ) : !problem ? (
-        <div className="text-red-500 text-center">Problem not found.</div>
+        <div className="p-6 text-center text-red-500">Problem not found.</div>
       ) : (
-        <div>
+        <div className="px-6 pb-10 pt-5">
           {/* Title */}
-          <div className="h-full w-full flex flex-row justify-between items-center bg-background p-2">
-            <div className="flex items-center ml-1">
-              <p className="text-5xl">{problem.id}. </p>
-              <p className="text-5xl">{problem.title}</p>
-            </div>
-            <div className="px-2">
-              {problem.solved && (
-                <div className="flex flex-row items-center text-md">
-                  <p>Solved</p>
-                  <CircleCheckBig className="text-green-500 ml-1 h-4 w-4" />
-                </div>
-              )}
-            </div>
+          <div className="flex flex-row items-start justify-between gap-4">
+            <h1 className="text-[25px] font-bold leading-tight tracking-tight">
+              {problem.id}. {problem.title}
+            </h1>
+            {problem.solved && (
+              <div className="mt-1.5 flex shrink-0 items-center gap-1.5 text-sm font-semibold text-brand">
+                <CircleCheckBig className="h-4 w-4" />
+                <span>Solved</span>
+              </div>
+            )}
           </div>
 
-          {/* Difficulty Badge, Tags, Hints, Reactions */}
-          <div className="flex flex-row items-center flex-wrap gap-2 px-4 py-2">
-            <Badge
-              variant="secondary"
-              className="px-3 py-1 flex items-center cursor-default"
+          {/* Difficulty, tags and actions */}
+          <div className="mt-4 flex flex-row flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold capitalize ${DIFFICULTY_STYLES[problem.difficulty]}`}
             >
-              <p
-                className={`cursor-default ${
-                  problem.difficulty === "easy"
-                    ? "text-green-500"
-                    : problem.difficulty === "medium"
-                      ? "text-yellow-400"
-                      : "text-red-500"
-                }`}
-              >
-                {problem.difficulty}
-              </p>
-            </Badge>
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+              {problem.difficulty}
+            </span>
 
-            {problem.tags.map((tag, index) => (
-              <Badge
-                key={index}
-                variant="secondary"
-                className="px-3 py-1 flex items-center cursor-default"
+            {problem.tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center rounded-md bg-secondary px-2.5 py-0.5 text-[12.5px] text-muted-foreground"
               >
                 {tag}
-              </Badge>
+              </span>
             ))}
 
-            {/* This group always moves to next line together if it doesn't fit */}
-            <div className="flex flex-row items-center gap-2 flex-shrink-0 pt-1">
+            {/* This group always moves to the next line together if it
+                doesn't fit */}
+            <div className="ml-auto flex shrink-0 flex-row items-center gap-2">
               <Dialog open={hintsOpen} onOpenChange={setHintsOpen}>
                 <DialogTrigger asChild>
-                  <Badge
-                    variant="secondary"
-                    className="px-3 py-1 flex items-center cursor-pointer"
+                  <button
+                    type="button"
+                    className={CHIP_CLASS}
                     data-hint-trigger
-                    onClick={() => setHintsOpen(true)}
                   >
-                    <Lightbulb className="h-4 w-4 mr-1 text-yellow-400" />
+                    <Lightbulb className="h-3.5 w-3.5 text-yellow-400" />
                     Hint
-                  </Badge>
+                    <kbd className="ml-0.5 rounded border border-black/20 dark:border-white/20 px-1 font-mono text-[10.5px] leading-4 text-muted-foreground">
+                      Alt H
+                    </kbd>
+                  </button>
                 </DialogTrigger>
 
-                {/* ── CHANGED: pass code, language, title, description ── */}
                 {hintsOpen && (
                   <HintsDialog
                     problemTitle={problem.title}
@@ -217,53 +242,60 @@ const QuestionData: React.FC<QuestionDataProps> = ({ code, language }) => {
                 )}
               </Dialog>
 
-              <Badge
-                variant="secondary"
+              <button
+                type="button"
                 onClick={() => handleReaction("like")}
-                className={`px-3 py-1 flex items-center transition-all duration-150 ${
-                  isReacting
-                    ? "opacity-70 cursor-not-allowed"
-                    : "cursor-pointer hover:opacity-80"
+                disabled={isReacting}
+                aria-pressed={storeProblem?.userReaction === "like"}
+                aria-label="Like problem"
+                className={`${CHIP_CLASS} ${
+                  storeProblem?.userReaction === "like"
+                    ? "border-brand-glow bg-brand-muted text-brand"
+                    : ""
                 }`}
               >
                 <ThumbsUp
-                  className={`h-4 w-4 mr-1 transition-all duration-150 ${
+                  className={`h-3.5 w-3.5 transition-all duration-150 ${
                     storeProblem?.userReaction === "like"
-                      ? "text-green-600 fill-green-600 scale-110"
+                      ? "scale-110 [fill:var(--brand-glow)]"
                       : ""
                   }`}
                 />
                 {formatCount(storeProblem?.likes ?? 0)}
-              </Badge>
+              </button>
 
-              <Badge
-                variant="secondary"
+              <button
+                type="button"
                 onClick={() => handleReaction("dislike")}
-                className={`px-3 py-1 flex items-center transition-all duration-150 ${
-                  isReacting
-                    ? "opacity-70 cursor-not-allowed"
-                    : "cursor-pointer hover:opacity-80"
+                disabled={isReacting}
+                aria-pressed={storeProblem?.userReaction === "dislike"}
+                aria-label="Dislike problem"
+                className={`${CHIP_CLASS} ${
+                  storeProblem?.userReaction === "dislike"
+                    ? "border-red-500/30 bg-red-500/10 text-red-500"
+                    : ""
                 }`}
               >
                 <ThumbsDown
-                  className={`h-4 w-4 mr-1 transition-all duration-150 ${
+                  className={`h-3.5 w-3.5 transition-all duration-150 ${
                     storeProblem?.userReaction === "dislike"
-                      ? "text-red-600 fill-red-600 scale-110"
+                      ? "scale-110 fill-red-500/30"
                       : ""
                   }`}
                 />
                 {formatCount(storeProblem?.dislikes ?? 0)}
-              </Badge>
+              </button>
 
               <Dialog open={statsOpen} onOpenChange={setStatsOpen}>
                 <DialogTrigger asChild>
-                  <Badge
-                    variant="secondary"
-                    className="px-2 py-1 flex items-center ml-1 cursor-pointer hover:opacity-80"
-                    onClick={() => setStatsOpen(true)}
+                  <button
+                    type="button"
+                    className={CHIP_CLASS}
+                    aria-label="Problem statistics"
                   >
-                    <ChartNoAxesCombined className="h-5 w-5" />
-                  </Badge>
+                    <ChartNoAxesCombined className="h-3.5 w-3.5" />
+                    Stats
+                  </button>
                 </DialogTrigger>
 
                 {statsOpen && (
@@ -277,59 +309,70 @@ const QuestionData: React.FC<QuestionDataProps> = ({ code, language }) => {
           </div>
 
           {/* Description */}
-          <div className="ml-4 mr-4 mt-4">
-            {problem.description
-              .split(".")
-              .filter((sentence) => sentence.trim() !== "")
-              .map((sentence, index) => (
-                <p key={index} className="mb-2">
-                  {sentence.trim()}.
-                </p>
-              ))}
-          </div>
-
-          {/* Examples */}
-          <div className="ml-4 mr-4 mt-8">
-            <h3 className="text-xl font-semibold mb-4">Examples:</h3>
-            {problem.examples.map((example, index) => (
-              <div
-                key={example.id}
-                className="mb-4 bg-secondary rounded-md py-2"
+          <div className="mt-5 max-w-[70ch]">
+            {splitDescription(problem.description).map((sentence, index) => (
+              <p
+                key={index}
+                className="my-2.5 text-[15px] leading-7 text-foreground"
               >
-                <p className="font-bold text-md ml-4">Example {index + 1}:</p>
-                <div className="p-4 rounded-lg mt-2">
-                  <p className="text-md">
-                    <span className="font-bold">Input:</span> {example.input}
-                  </p>
-                  <p className="text-md mt-2">
-                    <span className="font-bold">Output:</span> {example.output}
-                  </p>
-                  {example.explanation && (
-                    <p className="text-md mt-2">
-                      <span className="font-bold">Explanation:</span>{" "}
-                      {example.explanation}
-                    </p>
-                  )}
-                </div>
-              </div>
+                {sentence}
+              </p>
             ))}
           </div>
 
+          {/* Examples */}
+          {problem.examples.length > 0 && (
+            <section className="mt-8">
+              <h3 className="mb-3 text-base font-semibold">Examples</h3>
+              <div className="flex flex-col gap-3">
+                {problem.examples.map((example, index) => (
+                  <div
+                    key={example.id}
+                    className="rounded-xl border border-black/10 dark:border-white/10 bg-secondary p-4"
+                  >
+                    <p className="mb-2.5 text-[13.5px] font-semibold">
+                      Example {index + 1}
+                    </p>
+                    <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-1.5 text-[13.5px]">
+                      <dt className="text-muted-foreground">Input</dt>
+                      <dd className="break-words font-mono text-[13px]">
+                        {example.input}
+                      </dd>
+                      <dt className="text-muted-foreground">Output</dt>
+                      <dd className="break-words font-mono text-[13px]">
+                        {example.output}
+                      </dd>
+                      {example.explanation && (
+                        <>
+                          <dt className="text-muted-foreground">Explanation</dt>
+                          <dd className="text-muted-foreground">
+                            {example.explanation}
+                          </dd>
+                        </>
+                      )}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Constraints */}
           {problem.constraints && problem.constraints.length > 0 && (
-            <div className="ml-4 mr-4 mt-8 mb-4">
-              <h3 className="text-xl font-semibold mb-4">Constraints:</h3>
-              <ul className="list-disc list-inside space-y-1">
+            <section className="mt-8">
+              <h3 className="mb-3 text-base font-semibold">Constraints</h3>
+              <ul className="flex flex-col gap-1.5">
                 {problem.constraints.map((constraint, index) => (
-                  <li key={index} className="text-md font-mono">
-                    {constraint}
+                  <li key={index} className="flex items-start gap-2.5 text-sm">
+                    <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground opacity-60" />
+                    <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[13px]">
+                      {constraint}
+                    </code>
                   </li>
                 ))}
               </ul>
-            </div>
+            </section>
           )}
-
-          <div className="h-[10px]" />
         </div>
       )}
     </div>

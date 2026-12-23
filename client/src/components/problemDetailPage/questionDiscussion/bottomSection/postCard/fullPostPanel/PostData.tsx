@@ -1,6 +1,6 @@
 import React from "react";
 import moment from "moment";
-import { CalendarDays, Heart, HeartOff } from "lucide-react";
+import { Heart, HeartOff } from "lucide-react";
 import { FullPostData } from "@/features/postStore";
 import {
   Avatar,
@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/accountAvatar";
 import PostDataContent from "./PostDataContent";
 import { DEFAULT_PROFILE_PICTURE } from "@/constants/avatar";
+import { formatCount } from "@/services/countService";
 
 type PostDataProps = { fullPostData: FullPostData };
 
@@ -29,57 +30,86 @@ const PostData: React.FC<PostDataProps> = ({ fullPostData }) => {
 
   return (
     /*
-      ✅ No h-full here — this div grows to fit its content naturally.
+      No h-full here — this div grows to fit its content naturally.
       The parent scroll container in FullPostPanel handles all scrolling.
     */
-    <div className="w-full flex flex-col justify-start p-4 font-sans overflow-x-hidden">
+    <div className="mx-auto w-full max-w-[680px] overflow-x-hidden px-6 pb-10 pt-6 font-sans">
       {/* Title */}
-      <div className="text-3xl pb-3 font-bold overflow-x-hidden whitespace-normal break-words">
+      <h1 className="whitespace-normal break-words text-2xl font-bold leading-tight tracking-tight">
         {formatTitle(fullPostData.title)}
-      </div>
+      </h1>
 
-      {/* Author + meta */}
-      <div className="flex flex-row items-center">
-        <Avatar className="rounded-full w-11 h-11 mt-3">
+      {/* Author + meta + reactions */}
+      <div className="mt-5 flex flex-row items-center gap-3 border-b border-black/10 dark:border-white/10 pb-4">
+        <Avatar className="h-10 w-10 rounded-full">
           <AvatarImage src={picture || defaultPicture} />
           <AvatarFallback>{firstLetter}</AvatarFallback>
         </Avatar>
-        <div className="flex flex-col justify-center ml-4 text-lg mt-1">
-          <div className="text-md mb-1">{name}</div>
-          <div className="flex flex-row items-center justify-start gap-4 text-sm">
-            <div className="flex flex-row items-center text-green-500 cursor-default">
-              <Heart size={18} className="mr-1" />
-              {fullPostData.likes}
-            </div>
-            <div className="flex flex-row items-center text-red-500 cursor-default">
-              <HeartOff size={18} className="mr-1" />
-              {fullPostData.dislikes}
-            </div>
-            <div className="flex flex-row items-center cursor-default">
-              <CalendarDays size={18} className="mr-1" />
-              {formattedDate(fullPostData.updatedAt)}
-            </div>
-          </div>
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate font-semibold">{name}</span>
+          <span className="text-xs text-muted-foreground">
+            Updated {formattedDate(fullPostData.updatedAt)}
+          </span>
+        </div>
+
+        {/* Display only: reacting happens from the post list */}
+        <div className="ml-auto flex shrink-0 flex-row items-center gap-1.5">
+          <span
+            title="Likes"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] ${
+              fullPostData.userReaction === "like"
+                ? "border-brand-glow bg-brand-muted text-brand"
+                : "border-black/10 dark:border-white/10 text-muted-foreground"
+            }`}
+          >
+            <Heart
+              size={14}
+              className={
+                fullPostData.userReaction === "like"
+                  ? "[fill:var(--brand-glow)]"
+                  : ""
+              }
+            />
+            {formatCount(fullPostData.likes)}
+          </span>
+          <span
+            title="Dislikes"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] ${
+              fullPostData.userReaction === "dislike"
+                ? "border-red-500/30 bg-red-500/10 text-red-500"
+                : "border-black/10 dark:border-white/10 text-muted-foreground"
+            }`}
+          >
+            <HeartOff
+              size={14}
+              className={
+                fullPostData.userReaction === "dislike" ? "fill-red-500/30" : ""
+              }
+            />
+            {formatCount(fullPostData.dislikes)}
+          </span>
         </div>
       </div>
 
       {/* Tags */}
-      <div className="flex flex-row justify-start gap-2 mt-5 ml-1">
-        {fullPostData.tags.map((tag, index) => (
-          <div
-            key={index}
-            className="bg-secondary px-2 py-1 rounded-md text-sm"
-          >
-            {tag}
-          </div>
-        ))}
-      </div>
+      {fullPostData.tags.length > 0 && (
+        <div className="mt-4 flex flex-row flex-wrap gap-2">
+          {fullPostData.tags.map((tag, index) => (
+            <span
+              key={index}
+              className="rounded-md bg-secondary px-2.5 py-0.5 text-[12.5px] text-muted-foreground"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
 
-      {/* 
-        ✅ No flex-1, no overflow here — just a normal div that grows
+      {/*
+        No flex-1, no overflow here — just a normal div that grows
         with its content and feeds into the parent scroll container.
       */}
-      <div className="mt-4 overflow-x-hidden whitespace-normal break-words">
+      <div className="mt-5 overflow-x-hidden whitespace-normal break-words">
         <PostDataContent markdown={fullPostData.content} />
       </div>
     </div>

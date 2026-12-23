@@ -1,8 +1,18 @@
+"use client";
+
+// ─────────────────────────────────────────────────────────────
+// ProblemSidebar Component
+// Entry point of the Problem List sidebar on the problem-detail page.
+// Owns the backdrop, the slide in / out animation and the way into the
+// login dialog (the dialogs themselves come from AuthDialogHost)
+// Place this file at: src/components/problemDetailPage/navbar/sidebar/ProblemSidebar.tsx
+// ─────────────────────────────────────────────────────────────
+
 import React from "react";
-import { ChevronRight } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import ProblemTable from "./problemTable/ProblemTable";
-import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
+import { PROBLEM_SIDEBAR_BACKDROP_TRANSITION } from "@/constants/problemSidebar";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
+import ProblemSidebarPanel from "./ProblemSidebarPanel";
 
 type ProblemSidebarProps = {
   onClose: () => void;
@@ -10,47 +20,33 @@ type ProblemSidebarProps = {
 };
 
 const ProblemSidebar: React.FC<ProblemSidebarProps> = ({ onClose, isOpen }) => {
-  const router = useRouter();
+  // The locked Status filter and "Log in to track progress" open the login
+  // dialog right from the panel. The dialogs themselves are rendered once by
+  // AuthDialogHost; isAuthDialogOpen is what keeps the panel from treating a
+  // click inside one of them as a click outside the panel
+  const { openLogin, isAuthDialogOpen } = useAuthDialog();
 
-  const takeToProblemsPage = () => {
-    router.push("/problems");
-  };
   return (
     <AnimatePresence>
       {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            key="backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3, ease: "easeInOut" }}
-            className="fixed inset-0 bg-black z-40"
-            onClick={onClose}
-          />
-
-          {/* Sidebar */}
-          <motion.div
-            key="sidebar"
-            initial={{ x: "-100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "-100%" }}
-            transition={{ duration: 0.3, ease: "easeInOut" }}
-            className="fixed top-0 left-0 h-full w-[600px] bg-background border-r shadow-lg z-50"
-          >
-            <div
-              className="h-20 border-b flex flex-row justify-start items-center cursor-pointer"
-              onClick={takeToProblemsPage}
-            >
-              <div className="text-5xl ml-4">Problems list</div>
-              <ChevronRight className="ml-4" size="50" />
-            </div>
-            <div>
-              <ProblemTable />
-            </div>
-          </motion.div>
-        </>
+        <motion.div
+          key="problem-list-backdrop"
+          aria-hidden="true"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 0.5 }}
+          exit={{ opacity: 0 }}
+          transition={PROBLEM_SIDEBAR_BACKDROP_TRANSITION}
+          className="fixed inset-0 z-40 bg-black"
+          onClick={onClose}
+        />
+      )}
+      {isOpen && (
+        <ProblemSidebarPanel
+          key="problem-list-panel"
+          onClose={onClose}
+          onRequestLogin={() => openLogin()}
+          isAuthDialogOpen={isAuthDialogOpen}
+        />
       )}
     </AnimatePresence>
   );

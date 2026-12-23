@@ -1,19 +1,27 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useUserStore } from "@/features/userStore";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import RevealOnScroll from "../helperComponents/RevealOnScroll";
 
 const CTASection: React.FC = () => {
-  const { checkAuth } = useUserStore();
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const router = useRouter();
+  const isUserAuthenticated = useUserStore(
+    (state) => state.isUserAuthenticated,
+  );
+  const userName = useUserStore((state) => state.userData?.name);
+  const { openSignup } = useAuthDialog();
 
   const handleClick = () => {
-    setIsSignupOpen(true);
+    if (isUserAuthenticated) {
+      const name = encodeURIComponent(userName || "");
+      router.push(`/account/${name}`);
+      return;
+    }
+    openSignup();
   };
 
   return (
@@ -46,30 +54,10 @@ const CTASection: React.FC = () => {
             className="bg-brand text-brand-foreground hover:bg-brand-dim px-8 py-6 text-base"
             onClick={handleClick}
           >
-            Create free account →
+            {isUserAuthenticated ? "Go to account →" : "Create free account →"}
           </Button>
         </RevealOnScroll>
       </div>
-
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => setIsLoginOpen(false)}
-        onSuccessfulAuth={checkAuth}
-      />
     </section>
   );
 };

@@ -183,6 +183,52 @@ export const deleteChat = async (req, res, next) => {
   }
 };
 
+export const updateChatTitle = async (req, res, next) => {
+  const { chatId, title } = req.body;
+  const userId = req.user?.Id || req.user?.userId;
+
+  try {
+    if (!userId) {
+      throw createHttpError.Unauthorized("Please sign in to rename a chat");
+    }
+    if (!chatId || typeof chatId !== "string") {
+      throw createHttpError.BadRequest("Please provide chatId");
+    }
+    if (typeof title !== "string") {
+      throw createHttpError.BadRequest("Please provide a chat title");
+    }
+
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      throw createHttpError.BadRequest("Chat title cannot be empty");
+    }
+    if (trimmedTitle.length > 100) {
+      throw createHttpError.BadRequest(
+        "Chat title cannot be longer than 100 characters",
+      );
+    }
+
+    const chat = await prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { id: true, userId: true },
+    });
+    if (!chat || chat.userId !== userId) {
+      throw createHttpError.NotFound("Chat not found");
+    }
+
+    const updatedChat = await prisma.chat.update({
+      where: { id: chatId },
+      data: { title: trimmedTitle },
+      select: { id: true, title: true },
+    });
+
+    return res.status(200).json({ success: true, chat: updatedChat });
+  } catch (error) {
+    logger.error("Error in updateChatTitle controller", error);
+    next(error);
+  }
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // sendMessage — linear (first message in a chat, no branching)
 // Used ONLY for new messages. Edit/Regenerate use POST /branch.
@@ -269,7 +315,7 @@ export const sendMessage = async (req, res, next) => {
       aiPlaceholder.id,
     ];
 
-    if (isFirstMessage) {
+    if (isFirstMessage && chat.title === "New Chat") {
       const title =
         message.length > 50 ? message.substring(0, 50) + "..." : message;
       await prisma.chat.update({
@@ -324,8 +370,8 @@ export const sendMessage = async (req, res, next) => {
       problemTitle,
       problemId,
       userSolved,
-      activePath: newActivePath,
-      isBranch: false,
+      activePath: newActivePath, 
+      isBranch: false, 
     });
   } catch (error) {
     logger.error("error in sendMessage controller", error);
@@ -551,29 +597,23 @@ export const createBranch = async (req, res, next) => {
       });
 
       // Reset denial style to NEUTRAL on regenerate (fresh attempt)
-            if (problemTitle) {
-              const prob = await prisma.problem.findFirst({
-                where: {
-                  ...PUBLIC_PROBLEM,
-                  title: { contains: problemTitle, mode: "insensitive" },
-                },
-                select: { id: true },
-              });
-              if (prob) {
-                resetRefusalStateForBranch(
-                  userId,
-                  prob.id,
-                  sourceMessageId,
-                ).catch((err) =>
-                  logger.error(
-                    "createBranch: resetRefusalStateForBranch failed",
-                    {
-                      err,
-                    },
-                  ),
-                );
-              }
-            }
+      if (problemTitle) {
+        const prob = await prisma.problem.findFirst({
+          where: {
+            ...PUBLIC_PROBLEM,
+            title: { contains: problemTitle, mode: "insensitive" },
+          },
+          select: { id: true },
+        });
+        if (prob) {
+          resetRefusalStateForBranch(userId, prob.id, sourceMessageId).catch(
+            (err) =>
+              logger.error("createBranch: resetRefusalStateForBranch failed", {
+                err,
+              }),
+          );
+        }
+      }
 
       // Inherit parent branch's summary into new branch leaf
       inheritSummaryForBranch(chatId, sourceMessageId, aiPlaceholder.id).catch(
@@ -736,18 +776,66 @@ export const getMessages = async (req, res, next) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// getChats — unchanged
+// getChats — cursor-paginated chat list
 // ─────────────────────────────────────────────────────────────────────────────
 export const getChats = async (req, res, next) => {
   const userId = req.user?.Id || req.user?.userId;
   try {
+    if (!userId) {
+      throw createHttpError.Unauthorized("Please sign in to load chats");
+    }
+
+    const requestedLimit = Number(req.query.limit ?? 10);
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+      throw createHttpError.BadRequest("Please provide a valid chat limit");
+    }
+    const limit = Math.min(requestedLimit, 50);
+
+    let cursorFilter = {};
+    if (req.query.cursor !== undefined) {
+      if (typeof req.query.cursor !== "string") {
+        throw createHttpError.BadRequest("Please provide a valid chat cursor");
+      }
+
+      const separatorIndex = req.query.cursor.indexOf("|");
+      const updatedAtValue = req.query.cursor.slice(0, separatorIndex);
+      const cursorId = req.query.cursor.slice(separatorIndex + 1);
+      const cursorUpdatedAt = new Date(updatedAtValue);
+      if (
+        separatorIndex < 0 ||
+        !cursorId ||
+        Number.isNaN(cursorUpdatedAt.getTime())
+      ) {
+        throw createHttpError.BadRequest("Please provide a valid chat cursor");
+      }
+
+      cursorFilter = {
+        OR: [
+          { updatedAt: { lt: cursorUpdatedAt } },
+          { updatedAt: cursorUpdatedAt, id: { lt: cursorId } },
+        ],
+      };
+    }
+
     const chats = await prisma.chat.findMany({
-      where: { userId },
-      orderBy: { updatedAt: "desc" },
-      select: { id: true, title: true },
+      where: { userId, ...cursorFilter },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+      select: { id: true, title: true, updatedAt: true },
     });
-    if (!chats) throw createHttpError.NotFound("No chats found for the user");
-    res.status(200).json({ chats });
+
+    const hasMore = chats.length > limit;
+    const page = hasMore ? chats.slice(0, limit) : chats;
+    const lastChat = page[page.length - 1];
+    const nextCursor =
+      hasMore && lastChat
+        ? `${lastChat.updatedAt.toISOString()}|${lastChat.id}`
+        : null;
+
+    return res.status(200).json({
+      chats: page.map(({ id, title }) => ({ id, title })),
+      pagination: { hasMore, nextCursor, limit },
+    });
   } catch (error) {
     logger.error("Error in getChats controller", error);
     next(error);
@@ -915,8 +1003,8 @@ function generateAsync({
   problemTitle?: string;
   problemId?: number;
   userSolved?: boolean;
-  activePath: string[];
-  isBranch?: boolean;
+  activePath: string[]; 
+  isBranch?: boolean; 
 }) {
   (async () => {
     try {
@@ -944,7 +1032,7 @@ function generateAsync({
         lastMessageModel,
         userId,
         problemTitle,
-        activePath,
+        activePath, 
         isBranch,
       });
 
@@ -1275,11 +1363,7 @@ interface SendChatEmailBody {
   chatTitle?: string | null;
 }
 
-export const sendChatEmail = async (
-  req: any,
-  res: any,
-  next: any,
-): Promise<void> => {
+export const sendChatEmail = async (req: any, res: any, next: any): Promise<void> => {
   const { recipientEmail, shareUrl, chatTitle } = req.body as SendChatEmailBody;
 
   if (!recipientEmail || !shareUrl) {
@@ -1299,12 +1383,12 @@ export const sendChatEmail = async (
   }
 
   try {
-    await sendEmail(
-      recipientEmail,
-      "Someone shared a Nova AI chat with you",
-      sharedChatEmail({ shareUrl, chatTitle }),
-      "Nova AI",
-    );
+        await sendEmail(
+          recipientEmail,
+          "Someone shared a Nova AI chat with you",
+          sharedChatEmail({ shareUrl, chatTitle }),
+          "Nova AI",
+        );
 
     res.status(200).json({
       success: true,

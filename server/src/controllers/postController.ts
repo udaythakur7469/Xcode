@@ -1,8 +1,17 @@
 import createHttpError from "http-errors";
+import { Prisma } from "@prisma/client";
 import prisma from "../configs/db.js";
+import redis from "../configs/redisConfig.js";
 import { PUBLIC_PROBLEM } from "../utils/problemVisibility.js";
 import { getLatestSubmissionByUserId } from "../services/postService.js";
 import { getPostTemplate } from "../utils/postBaseFormat.js";
+import {
+  PostSort,
+  getSortedPostIds,
+  incrementPostViews,
+  parsePostSort,
+  usesLegacyOrder,
+} from "../services/postSortService.js";
 import logger from "../configs/loggerConfig.js";
 import {
   addTagToCloudinary,
@@ -12,6 +21,7 @@ import cloudinary from "../services/uploadService.js";
 import { getIO } from "../configs/socketConfig.js";
 import { generateText, streamText } from "ai";
 import { google } from "@ai-sdk/google";
+
 
 export const fetchCommentTagsFromS3 = (req, res, next) => {};
 
@@ -39,7 +49,7 @@ export const uploadTagsToCloudinary = async (req, res) => {
         public_id: "post-tags",
         resource_type: "raw",
         overwrite: true,
-      },
+      }
     );
 
     res.status(200).json({
@@ -206,7 +216,7 @@ export const getMarkdownEditorBasePostFormat = async (req, res, next) => {
     if (!userId) {
       const baseTemplate = getPostTemplate(
         "Add you code here",
-        "Add language name here",
+        "Add language name here"
       );
       return res.status(200).json({
         message: "base post format generated successfully",
@@ -231,12 +241,12 @@ export const getMarkdownEditorBasePostFormat = async (req, res, next) => {
 
     const latestSubmission = await getLatestSubmissionByUserId(
       userId,
-      problem.id,
+      problem.id
     );
 
     const formattedPost = getPostTemplate(
       latestSubmission.code,
-      latestSubmission.language,
+      latestSubmission.language
     );
 
     res.status(200).json({
@@ -281,7 +291,7 @@ export const getDraftPostById = async (req, res, next) => {
 
     if (!draftPost) {
       throw createHttpError.NotFound(
-        "Draft post not found or you don't have permission to access it",
+        "Draft post not found or you don't have permission to access it"
       );
     }
 
@@ -318,7 +328,7 @@ export const updateDraftPost = async (req, res, next) => {
 
   if (!title || !content || typeof publish !== "boolean") {
     throw createHttpError.BadRequest(
-      "Missing required fields: title, content, or publish flag",
+      "Missing required fields: title, content, or publish flag"
     );
   }
 
@@ -334,7 +344,7 @@ export const updateDraftPost = async (req, res, next) => {
 
     if (!existingDraft) {
       throw createHttpError.NotFound(
-        "Draft post not found or you don't have permission to update it",
+        "Draft post not found or you don't have permission to update it"
       );
     }
 
@@ -399,7 +409,7 @@ export const createPost = async (req, res, next) => {
 
   if (!title || !content || !problemTitle || typeof isDraftPost !== "boolean") {
     throw createHttpError.BadRequest(
-      "missing required fields in createPost controller",
+      "missing required fields in createPost controller"
     );
   }
 
@@ -449,14 +459,142 @@ export const createPost = async (req, res, next) => {
     } catch (cacheErr) {
       logger.error("Cache invalidation error in createPost", cacheErr);
     }
-    res.status(201).json({
-      success: true,
-      message: "Post created successfully",
-      data: newPost,
-    });
+    res
+      .status(201)
+      .json({
+        success: true,
+        message: "Post created successfully",
+        data: newPost,
+      });
   } catch (error) {
     next(error);
   }
+};
+
+// What the post list and the search results need from every post. `problem`
+// is what the command bar shows under a post it found by a global search.
+const POST_CARD_SELECT = Prisma.validator<Prisma.PostSelect>()({
+  id: true,
+  title: true,
+  problem: { select: { title: true } },
+  createdAt: true,
+  views: true,
+  tags: { select: { name: true } },
+  author: { select: { name: true, picture: true } },
+  postReactions: { select: { type: true, userId: true } },
+  _count: { select: { comments: true } },
+});
+
+type PostCardRow = Prisma.PostGetPayload<{ select: typeof POST_CARD_SELECT }>;
+
+const formatPostCard = (post: PostCardRow, userId?: number) => {
+  const likes = post.postReactions.filter((r) => r.type === "like").length;
+  const dislikes = post.postReactions.filter(
+    (r) => r.type === "dislike",
+  ).length;
+
+  let userReaction = null;
+  if (userId) {
+    const userReactionData = post.postReactions.find(
+      (reaction) => reaction.userId === userId,
+    );
+    if (userReactionData) userReaction = userReactionData.type;
+  }
+
+  return {
+    id: post.id,
+    title: post.title,
+    problem: post.problem,
+    tags: post.tags,
+    author: post.author,
+    likes,
+    dislikes,
+    comments: post._count.comments,
+    views: post.views,
+    createdAt: post.createdAt,
+    userReaction,
+  };
+};
+
+type PostCardPageParams = {
+  where: Prisma.PostWhereInput;
+  problemId?: number;
+  query?: string;
+  sort: PostSort;
+  cursor?: string;
+  pageLimit: number;
+  userId?: number;
+};
+
+/**
+ * One page of post cards in the requested order, shared by the post list and
+ * the search. Newest first (the order the list always had) is paged with the
+ * id of the last post as cursor. Every other order is computed by
+ * getSortedPostIds and paged with an offset. Either way the client only has
+ * to send the returned nextCursor back unchanged.
+ */
+const getPostCardPage = async ({
+  where,
+  problemId,
+  query,
+  sort,
+  cursor,
+  pageLimit,
+  userId,
+}: PostCardPageParams) => {
+  const total = await prisma.post.count({ where });
+
+  let rows: PostCardRow[];
+  let hasNextPage: boolean;
+  let nextCursor: number | null;
+
+  if (usesLegacyOrder(sort, Boolean(query))) {
+    const cursorId = cursor ? parseInt(cursor) : undefined;
+
+    // Fetch limit+1 to detect whether a next page exists
+    const postData = await prisma.post.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+      take: pageLimit + 1,
+      select: POST_CARD_SELECT,
+    });
+
+    hasNextPage = postData.length > pageLimit;
+    rows = hasNextPage ? postData.slice(0, pageLimit) : postData;
+    nextCursor = hasNextPage ? rows[rows.length - 1].id : null;
+  } else {
+    const offset = Math.max(parseInt(cursor ?? "") || 0, 0);
+
+    const ids = await getSortedPostIds({
+      problemId,
+      query,
+      sort,
+      offset,
+      limit: pageLimit + 1,
+    });
+
+    hasNextPage = ids.length > pageLimit;
+    const pageIds = hasNextPage ? ids.slice(0, pageLimit) : ids;
+
+    const found = await prisma.post.findMany({
+      where: { id: { in: pageIds } },
+      select: POST_CARD_SELECT,
+    });
+
+    // findMany does not keep the order of the ids, so put it back
+    const byId = new Map(found.map((post) => [post.id, post]));
+    rows = pageIds.flatMap((id) => {
+      const post = byId.get(id);
+      return post ? [post] : [];
+    });
+    nextCursor = hasNextPage ? offset + pageLimit : null;
+  }
+
+  return {
+    data: rows.map((post) => formatPostCard(post, userId)),
+    pagination: { nextCursor, hasNextPage, limit: pageLimit, total },
+  };
 };
 
 export const getPosts = async (req, res, next) => {
@@ -468,7 +606,7 @@ export const getPosts = async (req, res, next) => {
 
   const userId = req.user?.id || req.user?.userId;
   const pageLimit = Math.min(parseInt(limit as string) || 10, 50);
-  const cursorId = cursor ? parseInt(cursor as string) : undefined;
+  const sort = parsePostSort(req.query.sort);
 
   try {
     const problem = await prisma.problem.findFirst({
@@ -482,57 +620,20 @@ export const getPosts = async (req, res, next) => {
       );
     }
 
-    // Fetch limit+1 to detect whether a next page exists
-    const postData = await prisma.post.findMany({
+    const { data, pagination } = await getPostCardPage({
       where: { problemId: problem.id, isDraftPost: false },
-      orderBy: { createdAt: "desc" },
-      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
-      take: pageLimit + 1,
-      select: {
-        id: true,
-        title: true,
-        tags: { select: { name: true } },
-        author: { select: { name: true, picture: true } },
-        postReactions: { select: { type: true, userId: true } },
-        _count: { select: { comments: true } },
-      },
-    });
-
-    const hasNextPage = postData.length > pageLimit;
-    const posts = hasNextPage ? postData.slice(0, pageLimit) : postData;
-    const nextCursor = hasNextPage ? posts[posts.length - 1].id : null;
-
-    const transformedData = posts.map((post) => {
-      const likes = post.postReactions.filter((r) => r.type === "like").length;
-      const dislikes = post.postReactions.filter(
-        (r) => r.type === "dislike",
-      ).length;
-
-      let userReaction = null;
-      if (userId) {
-        const userReactionData = post.postReactions.find(
-          (reaction) => reaction.userId === userId,
-        );
-        if (userReactionData) userReaction = userReactionData.type;
-      }
-
-      return {
-        id: post.id,
-        title: post.title,
-        tags: post.tags,
-        author: post.author,
-        likes,
-        dislikes,
-        comments: post._count.comments,
-        userReaction,
-      };
+      problemId: problem.id,
+      sort,
+      cursor: cursor as string | undefined,
+      pageLimit,
+      userId,
     });
 
     res.status(200).json({
       success: true,
       message: "Posts fetched successfully",
-      data: transformedData,
-      pagination: { nextCursor, hasNextPage, limit: pageLimit },
+      data,
+      pagination,
     });
   } catch (error) {
     next(error);
@@ -540,83 +641,109 @@ export const getPosts = async (req, res, next) => {
 };
 
 export const searchPosts = async (req, res, next) => {
-  const { query, cursor, limit } = req.query;
+  const { query, problemTitle, cursor, limit } = req.query;
 
-  if (!query) {
+  const searchText = typeof query === "string" ? query.trim() : "";
+  if (!searchText) {
     throw createHttpError.BadRequest("Search query is required");
   }
 
   const userId = req.user?.id || req.user?.userId;
   const pageLimit = Math.min(parseInt(limit as string) || 10, 50);
-  const cursorId = cursor ? parseInt(cursor as string) : undefined;
+  const sort = parsePostSort(req.query.sort);
 
   try {
-    const postData = await prisma.post.findMany({
+    // problemTitle is optional. When it is sent the search stays inside that
+    // problem's discussion, otherwise it covers every problem as before.
+    let problemId: number | undefined;
+    if (problemTitle) {
+      const problem = await prisma.problem.findFirst({
+        where: { title: problemTitle as string, ...PUBLIC_PROBLEM },
+        select: { id: true },
+      });
+
+      if (!problem) {
+        throw createHttpError.BadRequest(
+          "Unable to find problem for the requested problemTitle",
+        );
+      }
+      problemId = problem.id;
+    }
+
+    const { data, pagination } = await getPostCardPage({
       where: {
         OR: [
-          { title: { contains: query as string, mode: "insensitive" } },
+          { title: { contains: searchText, mode: "insensitive" } },
           {
             tags: {
-              some: {
-                name: { contains: query as string, mode: "insensitive" },
-              },
+              some: { name: { contains: searchText, mode: "insensitive" } },
             },
           },
         ],
         isDraftPost: false,
+        ...(problemId !== undefined ? { problemId } : {}),
         problem: PUBLIC_PROBLEM,
       },
-      orderBy: { createdAt: "desc" },
-      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
-      take: pageLimit + 1,
-      select: {
-        id: true,
-        title: true,
-        tags: { select: { name: true } },
-        author: { select: { name: true, picture: true } },
-        postReactions: { select: { type: true, userId: true } },
-        _count: { select: { comments: true } },
-      },
-    });
-
-    const hasNextPage = postData.length > pageLimit;
-    const posts = hasNextPage ? postData.slice(0, pageLimit) : postData;
-    const nextCursor = hasNextPage ? posts[posts.length - 1].id : null;
-
-    const transformedData = posts.map((post) => {
-      const likes = post.postReactions.filter((r) => r.type === "like").length;
-      const dislikes = post.postReactions.filter(
-        (r) => r.type === "dislike",
-      ).length;
-
-      let userReaction = null;
-      if (userId) {
-        const userReactionData = post.postReactions.find(
-          (reaction) => reaction.userId === userId,
-        );
-        if (userReactionData) userReaction = userReactionData.type;
-      }
-
-      return {
-        id: post.id,
-        title: post.title,
-        tags: post.tags,
-        author: post.author,
-        likes,
-        dislikes,
-        comments: post._count.comments,
-        userReaction,
-      };
+      problemId,
+      query: searchText,
+      sort,
+      cursor: cursor as string | undefined,
+      pageLimit,
+      userId,
     });
 
     res.status(200).json({
       success: true,
       message: "Posts searched successfully",
-      data: transformedData,
-      pagination: { nextCursor, hasNextPage, limit: pageLimit },
+      data,
+      pagination,
     });
   } catch (error) {
     logger.error("Error searching posts", error);
+    next(error);
+  }
+};
+
+/**
+ * POST /post/registerView — counts one view of a post for the "Most viewed"
+ * sort. A person is counted once per post per hour (logged-in users by user
+ * id, everyone else by IP), and the author opening their own post is never
+ * counted (see incrementPostViews).
+ */
+export const registerPostView = async (req, res, next) => {
+  const postId = parseInt(req.body?.postId);
+
+  if (!postId) {
+    throw createHttpError.BadRequest("Please provide a post id");
+  }
+
+  const userId = req.user?.id || req.user?.userId;
+  const viewer = userId ? `user:${userId}` : `ip:${req.ip}`;
+
+  try {
+    let isFirstViewInWindow = true;
+    try {
+      const marked = await redis.set(
+        `post:view:${postId}:${viewer}`,
+        "1",
+        "EX",
+        3600,
+        "NX",
+      );
+      isFirstViewInWindow = marked === "OK";
+    } catch (redisError) {
+      // Without Redis there is no way to tell repeat views apart, so count it
+      logger.error("Could not check the post view window", redisError);
+    }
+
+    if (!isFirstViewInWindow) {
+      return res.status(200).json({ success: true, counted: false });
+    }
+
+    const updated = await incrementPostViews(postId, userId);
+
+    res.status(200).json({ success: true, counted: updated > 0 });
+  } catch (error) {
     next(error);
   }
 };
@@ -641,7 +768,7 @@ export const getDraftPosts = async (req, res, next) => {
 
     if (!problem) {
       throw createHttpError.BadRequest(
-        "Unable to find problem for the requested problemTitle",
+        "Unable to find problem for the requested problemTitle"
       );
     }
 
@@ -917,7 +1044,7 @@ export const manageDraftPost = async (req, res, next) => {
 
   if (!action || !["rename", "post", "delete"].includes(action)) {
     throw createHttpError.BadRequest(
-      "Please provide a valid action: rename, post, or delete",
+      "Please provide a valid action: rename, post, or delete"
     );
   }
 
@@ -933,7 +1060,7 @@ export const manageDraftPost = async (req, res, next) => {
 
     if (!draftPost) {
       throw createHttpError.NotFound(
-        "Draft post not found or you don't have permission to modify it",
+        "Draft post not found or you don't have permission to modify it"
       );
     }
 
@@ -944,7 +1071,7 @@ export const manageDraftPost = async (req, res, next) => {
       case "rename":
         if (!title || title.trim() === "") {
           throw createHttpError.BadRequest(
-            "Please provide a title for renaming",
+            "Please provide a title for renaming"
           );
         }
 
@@ -1053,7 +1180,7 @@ export const getPostById = async (req, res, next) => {
     // Calculate likes and dislikes
     const likes = post.postReactions.filter((r) => r.type === "like").length;
     const dislikes = post.postReactions.filter(
-      (r) => r.type === "dislike",
+      (r) => r.type === "dislike"
     ).length;
 
     // Get user's reaction if authenticated
@@ -1110,6 +1237,7 @@ export const generatePost = async (req, res, next) => {
     problemTitle && mode !== "write"
       ? `The post is specifically about the coding problem: "${problemTitle}". Make all examples and explanations relevant to this problem.`
       : "";
+
 
   let systemPrompt = `You are an expert technical writer for a competitive programming and software engineering platform.
  
@@ -1257,3 +1385,5 @@ RULES:
     next(error);
   }
 };
+
+

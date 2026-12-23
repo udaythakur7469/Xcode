@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Star } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCalendarStore } from "@/features/calenderStore";
+import { useRefetchOnAuthChange } from "@/hooks/useRefetchOnAuthChange";
 
 const diffColor: Record<string, string> = {
   easy: "text-green-500 bg-green-500/10",
@@ -19,6 +20,9 @@ const PotdCard: React.FC = () => {
   React.useEffect(() => {
     fetchPotd();
   }, [fetchPotd]);
+
+  // The problem of the day carries the signed-in user's solved state.
+  useRefetchOnAuthChange(() => fetchPotd());
 
   if (isLoadingPotd) {
     return (

@@ -10,6 +10,7 @@ import {
 import { useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDisplayDate, toIso, useCalendarStore } from "@/features/calenderStore";
+import { useRefetchOnAuthChange } from "@/hooks/useRefetchOnAuthChange";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Small helpers
@@ -424,7 +425,26 @@ const AnalyticsPanel: React.FC = () => {
     selectedRange,
     isLoadingStats,
     closeAnalyticsPanel,
+    fetchDayStats,
+    fetchRangeStats,
   } = useCalendarStore();
+
+  // A guest can open the panel (its stats request fails with a 401). Once they
+  // sign in, load the stats for whatever is selected. Signing out is handled by
+  // ProblemCalendar, which clears the selection and so closes this panel.
+  useRefetchOnAuthChange((isSignedIn) => {
+    if (!isSignedIn) return;
+
+    if (calendarMode === "single" && selectedDate) {
+      return fetchDayStats(selectedDate);
+    }
+    if (calendarMode === "range" && selectedRange.from && selectedRange.to) {
+      return fetchRangeStats(
+        toIso(selectedRange.from),
+        toIso(selectedRange.to),
+      );
+    }
+  });
 
   // Build header title
   const title = React.useMemo(() => {

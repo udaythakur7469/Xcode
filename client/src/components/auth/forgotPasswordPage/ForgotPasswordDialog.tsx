@@ -26,11 +26,6 @@ export const ForgotPasswordDialog: React.FC<ForgotPasswordDialogProps> = ({
     }
   }, [isOpen, clearError, clearMessage]);
 
-  const handleSuccess = () => {
-    onClose();
-    openLogin();
-  };
-
   return (
     <CustomDialog isOpen={isOpen} onClose={onClose} title="Forgot password">
       <AnimatePresence mode="wait">
@@ -43,7 +38,7 @@ export const ForgotPasswordDialog: React.FC<ForgotPasswordDialogProps> = ({
             transition={{ duration: 0.5, ease: [0.4, 0, 0.2, 1] }}
           >
             <div className="p-4">
-              <ForgotPasswordForm onSuccess={handleSuccess} />
+              <ForgotPasswordForm openLogin={openLogin} />
             </div>
           </motion.div>
         )}

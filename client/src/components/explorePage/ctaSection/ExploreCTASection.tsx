@@ -1,33 +1,29 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useUserStore } from "@/features/userStore";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import RevealOnScroll from "@/components/landingPage/helperComponents/RevealOnScroll";
 
 const ExploreCTASection: React.FC = () => {
   const router = useRouter();
-  const { isUserAuthenticated, checkAuth } = useUserStore();
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const { isUserAuthenticated } = useUserStore();
+  const { openSignup } = useAuthDialog();
 
   const handleClick = () => {
     if (isUserAuthenticated) {
       router.push("/problems");
     } else {
-      setIsSignupOpen(true);
+      openSignup();
     }
   };
 
   return (
     <section className="py-20">
       <div className="max-w-[1280px] mx-auto px-6">
-        <RevealOnScroll
-          className="relative overflow-hidden text-center rounded-[20px] py-16 px-8 border"
-        >
+        <RevealOnScroll className="relative overflow-hidden text-center rounded-[20px] py-16 px-8 border">
           <div
             className="absolute inset-0 -z-10"
             style={{
@@ -54,26 +50,6 @@ const ExploreCTASection: React.FC = () => {
           </Button>
         </RevealOnScroll>
       </div>
-
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => setIsLoginOpen(false)}
-        onSuccessfulAuth={checkAuth}
-      />
     </section>
   );
 };

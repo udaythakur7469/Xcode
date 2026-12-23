@@ -113,6 +113,10 @@ export interface PotdProblem {
   description: string;
 }
 
+// True when a failed request was a 401, i.e. nobody is signed in (any more).
+const isUnauthorized = (err: unknown) =>
+  (err as { response?: { status?: number } })?.response?.status === 401;
+
 export interface RevisionQueueItem {
   title: string;
   difficulty: "easy" | "medium" | "hard";
@@ -288,6 +292,10 @@ export const useCalendarStore = create<CalendarState>()((set, get) => ({
       set({ activityMap: map, isLoadingActivity: false });
     } catch (err: any) {
       set({
+        // A 401 means nobody is signed in any more (this runs again after a
+        // logout), so don't keep showing the previous user's activity. Any
+        // other failure keeps what's on screen.
+        ...(isUnauthorized(err) ? { activityMap: {} } : {}),
         activityError: err.response?.data?.message || "Failed to load activity",
         isLoadingActivity: false,
       });
@@ -354,8 +362,13 @@ export const useCalendarStore = create<CalendarState>()((set, get) => ({
         revisionQueue: res.data as RevisionQueueItem[],
         isLoadingRevision: false,
       });
-    } catch {
-      set({ isLoadingRevision: false });
+    } catch (err) {
+      set({
+        // Same as the activity map: a 401 (nobody signed in) empties the
+        // previous user's queue, any other failure keeps what's on screen.
+        ...(isUnauthorized(err) ? { revisionQueue: [] } : {}),
+        isLoadingRevision: false,
+      });
     }
   },
 

@@ -1,15 +1,4 @@
-/**
- * Renders the visible portion of an image inside the crop dialog's circular
- * "hole" as a circular PNG, given the same origin/scale values the crop
- * dialog's drag + zoom interaction produces.
- *
- * `stageSize` is the on-screen pixel size of the square crop stage the user
- * was dragging/zooming inside (e.g. 320). `holeDiameter` is the diameter of
- * the visible circular hole inside that stage (e.g. 220) — this must match
- * ImageCropDialog's CROP_HOLE_DIAMETER exactly, or the exported image will
- * include stage area the user never actually saw through the hole.
- * `outputSize` is the resolution of the final circular PNG we upload.
- */
+
 export type CropTransform = {
   originX: number;
   originY: number;
@@ -87,5 +76,5 @@ export function captureMirroredFrame(video: HTMLVideoElement): string {
   ctx.scale(-1, 1);
   ctx.drawImage(video, 0, 0);
 
-  return canvas.toDataURL("image/png");
+  return canvas.toDataURL("image/jpeg", 0.92);
 }

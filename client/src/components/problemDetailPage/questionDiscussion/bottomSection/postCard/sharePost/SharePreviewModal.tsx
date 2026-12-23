@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -8,9 +8,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, Check, Copy, Info, ArrowLeft, X } from "lucide-react";
+import { Check, Copy, ArrowLeft } from "lucide-react";
 import { ShareWarning, SmartSharePlatform } from "@/types/share";
 import { copyToClipboard } from "@/lib/share/shareUtils";
+import { usePreviewWarnings } from "@/hooks/usePreviewWarnings";
+import PreviewWarningsList from "./previewWarnings/PreviewWarningsList";
+import PreviewWarningsToggle from "./previewWarnings/PreviewWarningsToggle";
+import SharePreviewContent from "./previewContent/SharePreviewContent";
 
 type SharePreviewModalProps = {
   isOpen: boolean;
@@ -41,20 +45,14 @@ const SharePreviewModal: React.FC<SharePreviewModalProps> = ({
   const [showRaw, setShowRaw] = useState(false);
   const [autoOpen, setAutoOpen] = useState(true);
 
-  // Tracks which warning indices the user has dismissed. Reset whenever the
-  // platform or warning set changes so dismissals don't leak across a
-  // different smart-share selection.
-  const [dismissedWarnings, setDismissedWarnings] = useState<Set<number>>(
-    new Set(),
-  );
-
-  useEffect(() => {
-    setDismissedWarnings(new Set());
-  }, [platform, warnings]);
-
-  const dismissWarning = (index: number) => {
-    setDismissedWarnings((prev) => new Set(prev).add(index));
-  };
+  const {
+    remainingWarnings,
+    warningCount,
+    hasWarnSeverity,
+    showWarnings,
+    toggleWarnings,
+    dismissWarning,
+  } = usePreviewWarnings(platform, warnings);
 
   const handleCopy = async () => {
     await copyToClipboard(content);
@@ -66,9 +64,6 @@ const SharePreviewModal: React.FC<SharePreviewModalProps> = ({
 
     setTimeout(() => setCopied(false), 2500);
   };
-
-  const warnCount = warnings.filter((w) => w.severity === "warn").length;
-  const infoCount = warnings.filter((w) => w.severity === "info").length;
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -90,41 +85,15 @@ const SharePreviewModal: React.FC<SharePreviewModalProps> = ({
           </div>
         </DialogHeader>
 
-        {/* Warnings */}
-        {warnings.some((_, i) => !dismissedWarnings.has(i)) && (
-          <div className="px-5 pt-3 pb-2 shrink-0 space-y-1.5">
-            {warnings.map((w, i) => {
-              if (dismissedWarnings.has(i)) return null;
-              return (
-                <div
-                  key={i}
-                  className={`flex items-start gap-2 text-xs pl-3 pr-2 py-2 rounded-md ${
-                    w.severity === "warn"
-                      ? "bg-yellow-500/10 text-yellow-400 border border-yellow-500/20"
-                      : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
-                  }`}
-                >
-                  {w.severity === "warn" ? (
-                    <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                  ) : (
-                    <Info size={13} className="mt-0.5 shrink-0" />
-                  )}
-                  <span className="flex-1">{w.message}</span>
-                  <button
-                    onClick={() => dismissWarning(i)}
-                    aria-label="Dismiss warning"
-                    className="shrink-0 opacity-60 hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-foreground/10"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {/* Warnings (hidden until the toggle button is used) */}
+        <PreviewWarningsList
+          isOpen={showWarnings}
+          warnings={remainingWarnings}
+          onDismiss={dismissWarning}
+        />
 
         {/* Raw/Rendered toggle */}
-        <div className="px-5 py-2 border-b shrink-0 flex items-center gap-2">
+        <div className="px-5 py-2 border-b shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1">
           <button
             onClick={() => setShowRaw(false)}
             className={`text-xs px-2.5 py-1 rounded transition-colors ${
@@ -145,27 +114,19 @@ const SharePreviewModal: React.FC<SharePreviewModalProps> = ({
           >
             Raw
           </button>
+          <PreviewWarningsToggle
+            count={warningCount}
+            hasWarnSeverity={hasWarnSeverity}
+            isShown={showWarnings}
+            onToggle={toggleWarnings}
+          />
           <span className="ml-auto text-xs text-muted-foreground">
             {content.length.toLocaleString()} chars
           </span>
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto px-5 py-3 min-h-0">
-          {showRaw ? (
-            <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
-              {content}
-            </pre>
-          ) : (
-            <div className="prose prose-invert prose-sm max-w-none text-sm leading-relaxed">
-              {/* Render as plain text preview — the actual rendering happens 
-                  on the destination platform. We show a structured text view. */}
-              <pre className="text-sm font-sans whitespace-pre-wrap break-words leading-relaxed text-foreground bg-transparent p-0 border-0">
-                {content}
-              </pre>
-            </div>
-          )}
-        </div>
+        <SharePreviewContent content={content} showRaw={showRaw} />
 
         {/* Footer */}
         <div className="px-5 pb-5 pt-3 border-t shrink-0 space-y-3">

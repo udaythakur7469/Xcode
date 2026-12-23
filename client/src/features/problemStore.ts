@@ -1,5 +1,26 @@
 import axios from "@/lib/axiosInstance";
+import { isCancel } from "axios";
 import { create } from "zustand";
+import { useUserStore } from "@/features/userStore";
+import {
+  DEFAULT_PROBLEM_LIST_FILTERS,
+  PROBLEM_LIST_MAX_REFRESH_LIMIT,
+  PROBLEM_LIST_PAGE_SIZE,
+} from "@/constants/problemList";
+import {
+  buildProblemListParams,
+  fetchProblemList,
+  getProblemListErrorMessage,
+  readStoredProblemListFilters,
+  writeStoredProblemListFilters,
+} from "@/services/problemListService";
+import type {
+  ProblemDifficulty,
+  ProblemListFilters,
+  ProblemListItem,
+  ProblemListSummary,
+  ProblemStatusFilter,
+} from "@/types/problemList";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -97,6 +118,33 @@ interface Problemdata {
   isLoadingHints: boolean;
   hintsError: string | null;
 
+  // Problem List sidebar (problem-detail page). Kept apart from the fields
+  // the /problems page, command bar and analytics panel use (problems,
+  // searchResults, the *Filter fields, pagination) so a filter or search
+  // typed in the sidebar can never leak into those screens, and vice versa
+  navQuery: string;
+  navStatus: ProblemStatusFilter;
+  navDifficulties: ProblemDifficulty[];
+  navTags: string[];
+  navItems: ProblemListItem[];
+  navNextCursor: number | null;
+  navHasNextPage: boolean;
+  // Number of problems matching the current filters
+  navTotal: number | null;
+  // Solved / total across ALL problems. null for logged-out users
+  navSummary: ProblemListSummary | null;
+  navHasLoaded: boolean;
+  // Loading a fresh list (first open or a filter change): rows are replaced
+  // by skeleton rows
+  navIsLoading: boolean;
+  // Silent refetch of what is already on screen: rows stay visible
+  navIsRefreshing: boolean;
+  navIsFetchingMore: boolean;
+  navError: string | null;
+  // true when the failed request was a "load more", so Retry continues from
+  // where the list stopped instead of starting over
+  navErrorWhileLoadingMore: boolean;
+
   createProblem: (problem: ProblemDetails) => Promise<void>;
   getPaginatedProblems: (
     page: number,
@@ -130,7 +178,73 @@ interface Problemdata {
     unlockedLevel: number;
   }) => Promise<void>;
   resetHints: () => void;
+
+  // Problem List sidebar actions. Every filter change restarts the list
+  // from the top
+  setNavQuery: (query: string) => void;
+  setNavStatus: (status: ProblemStatusFilter) => void;
+  toggleNavDifficulty: (difficulty: ProblemDifficulty) => void;
+  toggleNavTag: (tag: string) => void;
+  resetNavFilters: () => void;
+  loadNavFirstPage: () => Promise<void>;
+  // Re-fetches exactly what is on screen and swaps it in place (sidebar
+  // reopened, user logged in or out). Failures are silent: the list that is
+  // already on screen is still perfectly usable
+  refreshNavList: () => Promise<void>;
+  loadMoreNavList: () => Promise<void>;
+  retryNavList: () => Promise<void>;
 }
+
+// ── Problem List sidebar helpers ─────────────────────────────
+
+const NAV_INITIAL_LIST_STATE = {
+  navItems: [] as ProblemListItem[],
+  navNextCursor: null as number | null,
+  navHasNextPage: false,
+  navTotal: null as number | null,
+  navSummary: null as ProblemListSummary | null,
+  navHasLoaded: false,
+  navIsLoading: false,
+  navIsRefreshing: false,
+  navIsFetchingMore: false,
+  navError: null as string | null,
+  navErrorWhileLoadingMore: false,
+};
+
+const getInitialNavFilters = () => {
+  const stored = readStoredProblemListFilters();
+
+  return {
+    navQuery: stored.query,
+    navStatus: stored.status,
+    navDifficulties: stored.difficulties,
+    navTags: stored.tags,
+  };
+};
+
+const pickNavFilters = (state: Problemdata): ProblemListFilters => ({
+  query: state.navQuery,
+  status: state.navStatus,
+  difficulties: state.navDifficulties,
+  tags: state.navTags,
+});
+
+const persistNavFilters = (state: Problemdata) =>
+  writeStoredProblemListFilters(pickNavFilters(state));
+
+// Only one sidebar list request is ever live. Starting a new one aborts the
+// previous (typing quickly never leaves stale responses racing) and the id
+// guards against a response that resolves after being replaced
+let navInFlight: AbortController | null = null;
+let navRequestId = 0;
+
+const beginNavRequest = () => {
+  navInFlight?.abort();
+  navInFlight = new AbortController();
+  navRequestId += 1;
+
+  return { id: navRequestId, signal: navInFlight.signal };
+};
 
 export const useProblemStore = create<Problemdata>()((set, get) => ({
   problems: [],
@@ -155,6 +269,9 @@ export const useProblemStore = create<Problemdata>()((set, get) => ({
   unlockedLevel: 1,
   isLoadingHints: false,
   hintsError: null,
+
+  ...NAV_INITIAL_LIST_STATE,
+  ...getInitialNavFilters(),
 
   createProblem: async (createProblemData) => {
     set({ isLoading: true, error: null });
@@ -506,5 +623,200 @@ export const useProblemStore = create<Problemdata>()((set, get) => ({
       hintsError: null,
       isLoadingHints: false,
     });
+  },
+
+  // ── Problem List sidebar ───────────────────────────────────
+  setNavQuery: (query) => {
+    if (query === get().navQuery) return;
+
+    set({ navQuery: query });
+    persistNavFilters(get());
+    void get().loadNavFirstPage();
+  },
+
+  setNavStatus: (status) => {
+    if (status === get().navStatus) return;
+
+    set({ navStatus: status });
+    persistNavFilters(get());
+    void get().loadNavFirstPage();
+  },
+
+  toggleNavDifficulty: (difficulty) => {
+    const current = get().navDifficulties;
+
+    set({
+      navDifficulties: current.includes(difficulty)
+        ? current.filter((item) => item !== difficulty)
+        : [...current, difficulty],
+    });
+    persistNavFilters(get());
+    void get().loadNavFirstPage();
+  },
+
+  toggleNavTag: (tag) => {
+    const current = get().navTags;
+
+    set({
+      navTags: current.includes(tag)
+        ? current.filter((item) => item !== tag)
+        : [...current, tag],
+    });
+    persistNavFilters(get());
+    void get().loadNavFirstPage();
+  },
+
+  resetNavFilters: () => {
+    set({
+      navQuery: DEFAULT_PROBLEM_LIST_FILTERS.query,
+      navStatus: DEFAULT_PROBLEM_LIST_FILTERS.status,
+      navDifficulties: [],
+      navTags: [],
+    });
+    persistNavFilters(get());
+    void get().loadNavFirstPage();
+  },
+
+  loadNavFirstPage: async () => {
+    const { id, signal } = beginNavRequest();
+    const isAuthenticated = useUserStore.getState().isUserAuthenticated;
+
+    set({
+      navItems: [],
+      navNextCursor: null,
+      navHasNextPage: false,
+      navIsLoading: true,
+      navIsRefreshing: false,
+      navIsFetchingMore: false,
+      navError: null,
+      navErrorWhileLoadingMore: false,
+    });
+
+    try {
+      const result = await fetchProblemList(
+        buildProblemListParams(pickNavFilters(get()), isAuthenticated, {
+          limit: PROBLEM_LIST_PAGE_SIZE,
+        }),
+        signal,
+      );
+      if (id !== navRequestId) return;
+
+      set({
+        navItems: result.data,
+        navNextCursor: result.pagination.nextCursor,
+        navHasNextPage: result.pagination.hasNextPage,
+        navTotal: result.pagination.total,
+        navSummary: result.summary,
+        navHasLoaded: true,
+        navIsLoading: false,
+      });
+    } catch (error) {
+      if (isCancel(error) || id !== navRequestId) return;
+
+      set({ navIsLoading: false, navError: getProblemListErrorMessage(error) });
+    }
+  },
+
+  refreshNavList: async () => {
+    if (!get().navHasLoaded) {
+      await get().loadNavFirstPage();
+      return;
+    }
+
+    const { id, signal } = beginNavRequest();
+    const isAuthenticated = useUserStore.getState().isUserAuthenticated;
+    const limit = Math.min(
+      Math.max(get().navItems.length, PROBLEM_LIST_PAGE_SIZE),
+      PROBLEM_LIST_MAX_REFRESH_LIMIT,
+    );
+
+    set({ navIsRefreshing: true, navIsFetchingMore: false, navError: null });
+
+    try {
+      const result = await fetchProblemList(
+        buildProblemListParams(pickNavFilters(get()), isAuthenticated, {
+          limit,
+        }),
+        signal,
+      );
+      if (id !== navRequestId) return;
+
+      set({
+        navItems: result.data,
+        navNextCursor: result.pagination.nextCursor,
+        navHasNextPage: result.pagination.hasNextPage,
+        navTotal: result.pagination.total,
+        navSummary: result.summary,
+        navIsRefreshing: false,
+      });
+    } catch (error) {
+      if (isCancel(error) || id !== navRequestId) return;
+
+      set({ navIsRefreshing: false });
+    }
+  },
+
+  loadMoreNavList: async () => {
+    const state = get();
+
+    // After a failed page the user has to press Retry, otherwise the scroll
+    // would keep hammering a failing endpoint
+    if (
+      !state.navHasNextPage ||
+      state.navNextCursor == null ||
+      state.navIsLoading ||
+      state.navIsRefreshing ||
+      state.navIsFetchingMore ||
+      state.navError
+    ) {
+      return;
+    }
+
+    const { id, signal } = beginNavRequest();
+    const isAuthenticated = useUserStore.getState().isUserAuthenticated;
+
+    set({ navIsFetchingMore: true });
+
+    try {
+      const result = await fetchProblemList(
+        buildProblemListParams(pickNavFilters(state), isAuthenticated, {
+          limit: PROBLEM_LIST_PAGE_SIZE,
+          cursor: state.navNextCursor,
+        }),
+        signal,
+      );
+      if (id !== navRequestId) return;
+
+      set((current) => {
+        const knownIds = new Set(current.navItems.map((item) => item.id));
+
+        return {
+          navItems: [
+            ...current.navItems,
+            ...result.data.filter((item) => !knownIds.has(item.id)),
+          ],
+          navNextCursor: result.pagination.nextCursor,
+          navHasNextPage: result.pagination.hasNextPage,
+          navIsFetchingMore: false,
+        };
+      });
+    } catch (error) {
+      if (isCancel(error) || id !== navRequestId) return;
+
+      set({
+        navIsFetchingMore: false,
+        navError: getProblemListErrorMessage(error),
+        navErrorWhileLoadingMore: true,
+      });
+    }
+  },
+
+  retryNavList: async () => {
+    if (get().navErrorWhileLoadingMore) {
+      set({ navError: null, navErrorWhileLoadingMore: false });
+      await get().loadMoreNavList();
+    } else {
+      await get().loadNavFirstPage();
+    }
   },
 }));

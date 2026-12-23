@@ -2,6 +2,7 @@ import axios from "axios";
 import { create } from "zustand";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
+const CHAT_PAGE_SIZE = 10;
 
 axios.defaults.withCredentials = true;
 
@@ -30,6 +31,30 @@ function lsRemoveDraft(chatId: string) {
     localStorage.removeItem(LS_PREFIX + chatId);
   } catch {}
 }
+
+const fetchUserChatPage = (cursor: string | null = null) =>
+  axios.get<ChatListPageResponse>(`${API_URL}/chat/getUserChats`, {
+    params: {
+      limit: CHAT_PAGE_SIZE,
+      ...(cursor ? { cursor } : {}),
+    },
+  });
+
+const mergeChatListItems = (
+  current: ChatListItem[],
+  incoming: ChatListItem[],
+): ChatListItem[] => {
+  const chatsById = new Map(current.map((chat) => [chat.id, chat]));
+  incoming.forEach((chat) => chatsById.set(chat.id, chat));
+  return Array.from(chatsById.values());
+};
+
+const getChatListErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message ?? fallback;
+  }
+  return error instanceof Error ? error.message : fallback;
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -61,6 +86,15 @@ export interface MessageNode {
 export interface ChatListItem {
   id: string;
   title: string;
+}
+
+interface ChatListPageResponse {
+  chats: ChatListItem[];
+  pagination: {
+    hasMore: boolean;
+    nextCursor: string | null;
+    limit: number;
+  };
 }
 
 export interface EditingState {
@@ -148,6 +182,13 @@ interface ChatState {
 
   // ── Chats list ────────────────────────────────────────────────────────────
   userChats: ChatListItem[];
+  allUserChats: ChatListItem[];
+  nextUserChatsCursor: string | null;
+  hasMoreUserChats: boolean;
+  isLoadingMoreUserChats: boolean;
+  isLoadingAllUserChats: boolean;
+  hasLoadedAllUserChats: boolean;
+  userChatsPageError: string | null;
   isLoadingUserChats: boolean;
   UserChatsError: string | null;
 
@@ -190,7 +231,10 @@ interface ChatState {
   setEditingState: (state: EditingState | null) => void;
 
   createChat: () => Promise<string | null>;
+  renameChat: (chatId: string, title: string) => Promise<void>;
   deleteChat: (chatId: string) => Promise<void>;
+  loadMoreUserChats: () => Promise<void>;
+  getAllUserChats: () => Promise<void>;
 
   sendMessage: (chatId: string, message: string) => Promise<void>;
 
@@ -320,6 +364,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   activePathThinkingMessageId: null,
   deletedChatIds: new Set(),
   userChats: [],
+  allUserChats: [],
+  nextUserChatsCursor: null,
+  hasMoreUserChats: false,
+  isLoadingMoreUserChats: false,
+  isLoadingAllUserChats: false,
+  hasLoadedAllUserChats: false,
+  userChatsPageError: null,
   isLoadingUserChats: false,
   UserChatsError: null,
   isCreatingChat: false,
@@ -406,6 +457,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       isCreatingChat: true,
       chatCreationError: null,
       userChats: [{ id: tempId, title: "New Chat" }, ...state.userChats],
+      allUserChats: [{ id: tempId, title: "New Chat" }, ...state.allUserChats],
     }));
 
     try {
@@ -416,6 +468,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         userChats: state.userChats.map((c) =>
           c.id === tempId ? { id: realId, title: "New Chat" } : c,
         ),
+        allUserChats: state.allUserChats.map((c) =>
+          c.id === tempId ? { id: realId, title: "New Chat" } : c,
+        ),
       }));
       return realId;
     } catch (err: any) {
@@ -424,7 +479,33 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         isCreatingChat: false,
         chatCreationError: msg,
         userChats: state.userChats.filter((c) => c.id !== tempId),
+        allUserChats: state.allUserChats.filter((c) => c.id !== tempId),
       }));
+      throw new Error(msg);
+    }
+  },
+
+  renameChat: async (chatId, title) => {
+    try {
+      const res = await axios.patch(`${API_URL}/chat/title`, {
+        chatId,
+        title: title.trim(),
+      });
+      const updatedTitle: string = res.data.chat.title;
+
+      set((state) => ({
+        userChats: state.userChats.map((chat) =>
+          chat.id === chatId ? { ...chat, title: updatedTitle } : chat,
+        ),
+        allUserChats: state.allUserChats.map((chat) =>
+          chat.id === chatId ? { ...chat, title: updatedTitle } : chat,
+        ),
+      }));
+    } catch (err) {
+      const responseMessage = axios.isAxiosError<{ message?: string }>(err)
+        ? err.response?.data?.message
+        : undefined;
+      const msg = responseMessage ?? "Failed to rename chat";
       throw new Error(msg);
     }
   },
@@ -459,6 +540,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         chatCache: newCache,
         inputDrafts: newDrafts,
         userChats: state.userChats.filter((c) => c.id !== chatId),
+        allUserChats: state.allUserChats.filter((c) => c.id !== chatId),
         editingState:
           state.editingState?.chatId === chatId ? null : state.editingState,
         ...(activeChatId === chatId
@@ -480,8 +562,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const msg = err.response?.data?.message ?? "Failed to delete chat";
       set({ isDeletingChat: false, chatDeletionError: msg });
       try {
-        const res = await axios.get(`${API_URL}/chat/getUserChats`);
-        set({ userChats: res.data.chats });
+        await get().getUserChats();
       } catch {}
       throw new Error(msg);
     }
@@ -1148,24 +1229,146 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   // ── Get User Chats ────────────────────────────────────────────────────────
 
   getUserChats: async () => {
-    set({ isLoadingUserChats: true, UserChatsError: null });
+    set({
+      isLoadingUserChats: true,
+      UserChatsError: null,
+      userChatsPageError: null,
+      userChats: [],
+      allUserChats: [],
+      nextUserChatsCursor: null,
+      hasMoreUserChats: false,
+      isLoadingMoreUserChats: false,
+      hasLoadedAllUserChats: false,
+    });
     try {
-      const res = await axios.get(`${API_URL}/chat/getUserChats`);
-      set({ userChats: res.data.chats, isLoadingUserChats: false });
-    } catch (err: any) {
-      const msg = err.response?.data?.message ?? "Failed to load chats";
+      const res = await fetchUserChatPage();
+      const { chats, pagination } = res.data;
+      set({
+        userChats: chats,
+        allUserChats: chats,
+        nextUserChatsCursor: pagination.nextCursor,
+        hasMoreUserChats: pagination.hasMore,
+        hasLoadedAllUserChats: !pagination.hasMore,
+        isLoadingUserChats: false,
+      });
+    } catch (error) {
+      const msg = getChatListErrorMessage(error, "Failed to load chats");
       set({ isLoadingUserChats: false, UserChatsError: msg });
+      throw new Error(msg);
+    }
+  },
+
+  loadMoreUserChats: async () => {
+    const {
+      hasMoreUserChats,
+      nextUserChatsCursor,
+      isLoadingUserChats,
+      isLoadingMoreUserChats,
+    } = get();
+    if (!hasMoreUserChats || isLoadingUserChats || isLoadingMoreUserChats) {
+      return;
+    }
+    if (!nextUserChatsCursor) {
+      const msg = "Chat pagination cursor is missing";
+      set({ userChatsPageError: msg });
+      throw new Error(msg);
+    }
+
+    set({ isLoadingMoreUserChats: true, userChatsPageError: null });
+    try {
+      const res = await fetchUserChatPage(nextUserChatsCursor);
+      const { chats, pagination } = res.data;
+      set((state) => ({
+        userChats: mergeChatListItems(state.userChats, chats),
+        allUserChats: mergeChatListItems(state.allUserChats, chats),
+        nextUserChatsCursor: pagination.nextCursor,
+        hasMoreUserChats: pagination.hasMore,
+        hasLoadedAllUserChats: !pagination.hasMore,
+        isLoadingMoreUserChats: false,
+      }));
+    } catch (error) {
+      const msg = getChatListErrorMessage(
+        error,
+        "Failed to load more chats",
+      );
+      set({ isLoadingMoreUserChats: false, userChatsPageError: msg });
+      throw new Error(msg);
+    }
+  },
+
+  getAllUserChats: async () => {
+    if (get().hasLoadedAllUserChats || get().isLoadingAllUserChats) return;
+
+    set({ isLoadingAllUserChats: true, userChatsPageError: null });
+    try {
+      if (get().isLoadingUserChats) {
+        set({ isLoadingAllUserChats: false });
+        return;
+      } else if (get().userChats.length === 0) {
+        await get().getUserChats();
+      }
+
+      const initialState = get();
+      if (initialState.UserChatsError) {
+        throw new Error(initialState.UserChatsError);
+      }
+
+      let allChats = initialState.allUserChats;
+      let cursor = initialState.nextUserChatsCursor;
+      let hasMore = initialState.hasMoreUserChats;
+
+      while (hasMore) {
+        if (!cursor) {
+          throw new Error("Chat pagination ended before all chats loaded");
+        }
+
+        const res = await fetchUserChatPage(cursor);
+        const { chats, pagination } = res.data;
+        allChats = mergeChatListItems(allChats, chats);
+        set({ allUserChats: allChats });
+
+        if (pagination.hasMore && pagination.nextCursor === cursor) {
+          throw new Error("Chat pagination did not advance");
+        }
+        cursor = pagination.nextCursor;
+        hasMore = pagination.hasMore;
+      }
+
+      set({
+        allUserChats: allChats,
+        hasLoadedAllUserChats: true,
+        isLoadingAllUserChats: false,
+        userChatsPageError: null,
+      });
+    } catch (error) {
+      const msg = getChatListErrorMessage(
+        error,
+        "Failed to load all chats",
+      );
+      set({
+        isLoadingAllUserChats: false,
+        userChatsPageError: msg,
+      });
       throw new Error(msg);
     }
   },
 
   moveChatToTop: (chatId) => {
     set((state) => {
-      const idx = state.userChats.findIndex((c) => c.id === chatId);
-      if (idx <= 0) return state;
-      const next = [...state.userChats];
-      next.unshift(...next.splice(idx, 1));
-      return { userChats: next };
+      const chat =
+        state.userChats.find((item) => item.id === chatId) ??
+        state.allUserChats.find((item) => item.id === chatId);
+      if (!chat) return state;
+
+      const moveFirst = (items: ChatListItem[]) => [
+        chat,
+        ...items.filter((item) => item.id !== chatId),
+      ];
+
+      return {
+        userChats: moveFirst(state.userChats),
+        allUserChats: moveFirst(state.allUserChats),
+      };
     });
   },
 
@@ -1310,6 +1513,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       activePathThinkingMessageId: null,
       deletedChatIds: new Set(),
       userChats: [],
+      allUserChats: [],
+      nextUserChatsCursor: null,
+      hasMoreUserChats: false,
+      isLoadingMoreUserChats: false,
+      isLoadingAllUserChats: false,
+      hasLoadedAllUserChats: false,
+      userChatsPageError: null,
       isLoadingUserChats: false,
       UserChatsError: null,
       isCreatingChat: false,

@@ -228,9 +228,10 @@ const ShortcutDialog: React.FC<ShortcutDialogProps> = ({ open }) => {
     };
   }, [open, handleKeyDown]);
 
-  // Belt-and-suspenders: clear any pending "detected" highlight and its
-  // timeout as soon as the dialog is closed, so nothing lingers into the
-  // next open.
+  // As soon as the dialog is closed: clear any pending "detected" highlight
+  // and its timeout, and reset the selected category (and any search text)
+  // so the next open starts fresh on "Most Useful". This component stays
+  // mounted between opens, so its state has to be reset explicitly.
   useEffect(() => {
     if (open) return;
     setDetectedId(null);
@@ -238,17 +239,9 @@ const ShortcutDialog: React.FC<ShortcutDialogProps> = ({ open }) => {
       clearTimeout(detectTimeoutRef.current);
       detectTimeoutRef.current = null;
     }
-  }, [open]);
-
-  // Dialog Content remounts fresh every time the dialog opens (Radix
-  // unmounts closed dialogs), so this runs once per open — pin the
-  // scroll position to the very top instead of wherever it happened to
-  // land, which otherwise could read as "opens scrolled to the bottom"
-  // once the intersection observer below picks its initial active section.
-  useEffect(() => {
-    contentRef.current?.scrollTo({ top: 0, behavior: "auto" });
     setActiveCategory(PINNED_SECTION_ID);
-  }, []);
+    setQuery("");
+  }, [open]);
 
   useEffect(() => {
     if (!detectedId) return;
@@ -299,7 +292,10 @@ const ShortcutDialog: React.FC<ShortcutDialogProps> = ({ open }) => {
   }, [isSearching, pinnedShortcuts.length]);
 
   return (
-    <DialogContent className="flex max-h-[80vh] w-[100vw] max-w-6xl flex-col gap-0 overflow-hidden p-0">
+    <DialogContent
+      data-shortcut-dialog=""
+      className="flex max-h-[80vh] w-[100vw] max-w-6xl flex-col gap-0 overflow-hidden p-0"
+    >
       <DialogClose className="absolute right-4 top-4 z-10 rounded-md p-1 text-muted-foreground opacity-70 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>

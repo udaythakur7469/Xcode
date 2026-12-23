@@ -1,5 +1,4 @@
 import React from "react";
-import { useUserStore } from "@/features/userStore";
 import {
   Avatar,
   AvatarFallback,
@@ -7,20 +6,20 @@ import {
 } from "@/components/ui/accountAvatar";
 import { DEFAULT_PROFILE_PICTURE } from "@/constants/avatar";
 
-type PostImageProps = {};
+type PostImageProps = {
+  // The post's author. Every card used to show the picture of the user who is
+  // logged in, whoever wrote the post.
+  name: string;
+  picture?: string | null;
+};
 
-const PostImage: React.FC<PostImageProps> = () => {
-  const { userData } = useUserStore();
-
-  const name = userData?.name;
-
-  const picture: string | unknown = userData?.picture;
+const PostImage: React.FC<PostImageProps> = ({ name, picture }) => {
   const firstLetter = name ? name[0] : null;
 
   return (
-    <div>
-      <Avatar className="rounded-full w-9 h-9 mt-3 mx-2">
-        <AvatarImage src={(picture as string) || DEFAULT_PROFILE_PICTURE} />
+    <div className="shrink-0">
+      <Avatar className="mt-0.5 h-9 w-9 rounded-full">
+        <AvatarImage src={picture || DEFAULT_PROFILE_PICTURE} />
         <AvatarFallback>{firstLetter}</AvatarFallback>
       </Avatar>
     </div>

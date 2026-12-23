@@ -11,11 +11,12 @@ const RecenterButton: React.FC<RecenterButtonProps> = ({ onClick }) => {
   return (
     <button
       onClick={onClick}
-      title="Recenter (reset zoom & position)"
+      title="Reset zoom & position"
       aria-label="Recenter tree"
-      className="absolute right-5 bottom-5 w-[34px] h-[34px] flex items-center justify-center rounded-lg border border-white/10 shadow-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 hover:text-[var(--brand)] transition-colors z-[5]"
+      className="absolute right-5 bottom-5 h-[34px] px-3 flex items-center justify-center gap-2 rounded-lg border border-white/10 shadow-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 hover:text-[var(--brand)] transition-colors z-[5]"
     >
-      <LocateFixed size={16} strokeWidth={2.5} />
+      <LocateFixed size={15} strokeWidth={2.5} />
+      <span className="text-xs font-medium">Recenter</span>
     </button>
   );
 };

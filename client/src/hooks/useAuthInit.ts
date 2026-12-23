@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useUserStore } from "@/features/userStore";
 
 // Runs the app-wide identity check exactly once, plus a revalidation on tab
@@ -15,6 +15,14 @@ export function useAuthInit() {
   const isHydrated = useUserStore((state) => state.isHydrated);
   const hasRunInitialCheck = useRef(false);
 
+  // checkAuth() rejects on failure so callers that care (the login dialogs,
+  // the interview guard) can react to it. Nothing here does - the store has
+  // already recorded the outcome - so swallow it instead of leaving an
+  // unhandled promise rejection every time a signed-out visitor loads a page.
+  const runCheck = useCallback(() => {
+    checkAuth().catch(() => {});
+  }, [checkAuth]);
+
   useEffect(() => {
     // Wait for zustand/persist to finish reading localStorage first, so the
     // optimistic userData from a previous session is already in the store
@@ -22,13 +30,13 @@ export function useAuthInit() {
     if (!isHydrated || hasRunInitialCheck.current) return;
 
     hasRunInitialCheck.current = true;
-    checkAuth();
-  }, [isHydrated, checkAuth]);
+    runCheck();
+  }, [isHydrated, runCheck]);
 
   useEffect(() => {
     const revalidateOnFocus = () => {
       if (document.visibilityState === "visible") {
-        checkAuth();
+        runCheck();
       }
     };
 
@@ -36,5 +44,5 @@ export function useAuthInit() {
     return () => {
       window.removeEventListener("visibilitychange", revalidateOnFocus);
     };
-  }, [checkAuth]);
+  }, [runCheck]);
 }

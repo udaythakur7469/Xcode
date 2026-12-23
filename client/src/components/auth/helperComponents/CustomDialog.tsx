@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { AUTH_DIALOG_Z_CLASS } from "@/lib/authDialog/authDialogStyles";
 
 interface CustomDialogProps {
   isOpen: boolean;
@@ -28,7 +29,8 @@ export const CustomDialog: React.FC<CustomDialogProps> = ({
       }}
     >
       <DialogContent
-        className="backdrop-blur-2xl"
+        className={`backdrop-blur-2xl ${AUTH_DIALOG_Z_CLASS}`}
+        overlayClassName={AUTH_DIALOG_Z_CLASS}
         onInteractOutside={(event) => {
           if (preventClose) event.preventDefault();
         }}

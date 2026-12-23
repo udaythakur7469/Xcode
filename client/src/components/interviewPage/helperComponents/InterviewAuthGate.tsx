@@ -1,11 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { ShieldAlert } from "lucide-react";
 import { useUserStore } from "@/features/userStore";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 
 type InterviewAuthGateProps = { children: React.ReactNode };
 
@@ -16,12 +14,9 @@ type InterviewAuthGateProps = { children: React.ReactNode };
  * while the persisted session is still loading.
  */
 const InterviewAuthGate: React.FC<InterviewAuthGateProps> = ({ children }) => {
-  const { checkAuth, isUserAuthenticated, isCheckingUserAuth, isHydrated } =
+  const { isUserAuthenticated, isCheckingUserAuth, isHydrated } =
     useUserStore();
-
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
+  const { openLogin, openSignup, openForgotPassword } = useAuthDialog();
 
   const isLocked = !isHydrated || isCheckingUserAuth || !isUserAuthenticated;
 
@@ -67,7 +62,7 @@ const InterviewAuthGate: React.FC<InterviewAuthGateProps> = ({ children }) => {
             <div className="flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={() => setIsLoginOpen(true)}
+                onClick={() => openLogin()}
                 className="rounded-lg py-3 text-sm font-semibold text-[#08160c] transition-transform hover:-translate-y-0.5"
                 style={{
                   background:
@@ -79,7 +74,7 @@ const InterviewAuthGate: React.FC<InterviewAuthGateProps> = ({ children }) => {
               <div className="flex items-center justify-center gap-3.5 text-xs text-muted-foreground">
                 <button
                   type="button"
-                  onClick={() => setIsSignupOpen(true)}
+                  onClick={() => openSignup()}
                   className="underline hover:text-foreground"
                 >
                   Create account
@@ -87,7 +82,7 @@ const InterviewAuthGate: React.FC<InterviewAuthGateProps> = ({ children }) => {
                 <span>·</span>
                 <button
                   type="button"
-                  onClick={() => setIsForgotPasswordOpen(true)}
+                  onClick={() => openForgotPassword()}
                   className="underline hover:text-foreground"
                 >
                   Forgot password
@@ -96,43 +91,12 @@ const InterviewAuthGate: React.FC<InterviewAuthGateProps> = ({ children }) => {
             </div>
 
             <p className="mt-4 text-[11px] text-muted-foreground/70">
-              This dialog can't be dismissed — the page stays locked until
-              you're signed in.
+              This dialog can&apos;t be dismissed — the page stays locked until
+              you&apos;re signed in.
             </p>
           </div>
         </div>
       )}
-
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
     </div>
   );
 };

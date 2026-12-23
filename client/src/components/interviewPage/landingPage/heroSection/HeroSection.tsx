@@ -5,21 +5,11 @@ import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { ArrowDown } from "lucide-react";
 import { useInterviewAuthGuard } from "@/hooks/useInterviewAuthGuard";
-import InterviewAuthDialogs from "@/components/interviewPage/helperComponents/InterviewAuthDialogs";
 
 type HeroSectionProps = {};
 
 const HeroSection: React.FC<HeroSectionProps> = () => {
-  const {
-    goToInterview,
-    isLoginOpen,
-    setIsLoginOpen,
-    isSignupOpen,
-    setIsSignupOpen,
-    isForgotPasswordOpen,
-    setIsForgotPasswordOpen,
-    onSuccessfulAuth,
-  } = useInterviewAuthGuard();
+  const { goToInterview } = useInterviewAuthGuard();
 
   const generateInterview = () => {
     goToInterview("/interview/generate-interview");
@@ -77,17 +67,7 @@ const HeroSection: React.FC<HeroSectionProps> = () => {
             <ArrowDown className="h-8 w-8" />
           </Button>
         </div>
-      </div>
-      {/* Auth dialogs — opened only if goToInterview finds the user unauthenticated */}
-      <InterviewAuthDialogs
-        isLoginOpen={isLoginOpen}
-        setIsLoginOpen={setIsLoginOpen}
-        isSignupOpen={isSignupOpen}
-        setIsSignupOpen={setIsSignupOpen}
-        isForgotPasswordOpen={isForgotPasswordOpen}
-        setIsForgotPasswordOpen={setIsForgotPasswordOpen}
-        onSuccessfulAuth={onSuccessfulAuth}
-      />
+      </div>{" "}
     </>
   );
 };

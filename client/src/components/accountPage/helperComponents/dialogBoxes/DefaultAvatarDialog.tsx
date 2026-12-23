@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import Image from "next/image";
+import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoonLoader } from "react-spinners";
 import {
@@ -20,12 +21,14 @@ import {
 type DefaultAvatarDialogProps = {
   isOpen: boolean;
   onClose: (open: boolean) => void;
+  onBack: () => void;
   onConfirm: (gender: AvatarGender) => Promise<void>;
 };
 
 const DefaultAvatarDialog: React.FC<DefaultAvatarDialogProps> = ({
   isOpen,
   onClose,
+  onBack,
   onConfirm,
 }) => {
   const [selectedGender, setSelectedGender] = useState<AvatarGender | null>(
@@ -36,6 +39,11 @@ const DefaultAvatarDialog: React.FC<DefaultAvatarDialogProps> = ({
   const handleOpenChange = (open: boolean) => {
     if (!open) setSelectedGender(null);
     onClose(open);
+  };
+
+  const handleBack = () => {
+    setSelectedGender(null);
+    onBack();
   };
 
   const handleConfirm = async () => {
@@ -53,9 +61,19 @@ const DefaultAvatarDialog: React.FC<DefaultAvatarDialogProps> = ({
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-center">
-            Choose a default avatar
-          </DialogTitle>
+          <div className="relative flex items-center justify-center">
+            <button
+              type="button"
+              onClick={handleBack}
+              className="absolute left-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label="Back"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <DialogTitle className="text-center">
+              Choose a default avatar
+            </DialogTitle>
+          </div>
           <DialogDescription className="text-center">
             Pick a default picture to use for your profile.
           </DialogDescription>
@@ -77,8 +95,8 @@ const DefaultAvatarDialog: React.FC<DefaultAvatarDialogProps> = ({
         </div>
 
         <p className="text-xs text-muted-foreground text-center mt-2">
-          This will delete your current profile picture. Every account needs
-          a default avatar, so please choose one to continue.
+          This will delete your current profile picture. Every account needs a
+          default avatar, so please choose one to continue.
         </p>
 
         <DialogFooter className="sm:justify-center">

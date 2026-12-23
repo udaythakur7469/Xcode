@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PostCard from "./postCard/PostCard";
 import {
   DraftPostData,
@@ -8,8 +8,7 @@ import {
   usePostStore,
 } from "@/features/postStore";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MoonLoader } from "react-spinners";
-import { List } from "lucide-react";
+import { List, Loader2, MessageSquareText, SearchX } from "lucide-react";
 import DraftPostDropdown from "./postCard/postCardDropdown/DraftPostDropdown";
 import {
   HoverCard,
@@ -21,8 +20,8 @@ import FullPostPanel from "./postCard/fullPostPanel/FullPostPanel";
 import { AnimatePresence } from "framer-motion";
 import { useCommentPanel } from "@/context/commentPanelContext";
 import { useSocket } from "@/context/socketContext";
-
-const SCROLL_THRESHOLD = 80;
+import { PostCardSkeleton } from "../DiscussionSectionSkeleton";
+import SortSwitcher from "./SortSwitcher";
 
 type BottomSectionProps = {};
 
@@ -50,6 +49,10 @@ const BottomSection: React.FC<BottomSectionProps> = () => {
     isGettingPostCardData,
     isFetchingCombinedTags,
     applyRemotePostReaction,
+    activeSearchQuery,
+    postSort,
+    changePostSort,
+    isChangingPostSort,
   } = usePostStore();
 
   const { getDraftPosts, DraftPosts, isGettingDraftPosts, DraftPostError } =
@@ -67,6 +70,9 @@ const BottomSection: React.FC<BottomSectionProps> = () => {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // Sits under the last post. Becoming visible inside the scroll area means
+  // the user has reached the end of what is loaded.
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   // Stable refs — updated every render so the scroll handler always reads
   // the latest values without needing to be re-registered
@@ -169,29 +175,35 @@ const BottomSection: React.FC<BottomSectionProps> = () => {
     }
   };
 
-  // ── Attach scroll listener + check if content fits ───────────────────────
+  // ── Infinite scroll ──────────────────────────────────────────────────────
+  // The observer is created again whenever the list, the page state or the
+  // loading state changes. Observing starts with an immediate check, so when
+  // the loaded posts do not even fill the scroll area (the sentinel is already
+  // visible) the next page is requested right away.
   useEffect(() => {
-    if (isSearchingPosts) return;
+    if (isSearchingPosts || isChangingPostSort) return;
 
     const container = scrollContainerRef.current;
-    if (!container) return;
+    const sentinel = sentinelRef.current;
+    if (!container || !sentinel) return;
 
-    const handleScroll = () => {
-      const { scrollTop, scrollHeight, clientHeight } = container;
-      if (scrollHeight - scrollTop - clientHeight < SCROLL_THRESHOLD) {
-        loadMoreRef.current();
-      }
-    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) loadMoreRef.current();
+      },
+      { root: container, rootMargin: "0px 0px 160px 0px" },
+    );
+    observer.observe(sentinel);
 
-    container.addEventListener("scroll", handleScroll, { passive: true });
-
-    const { scrollHeight, clientHeight } = container;
-    if (scrollHeight <= clientHeight) {
-      loadMoreRef.current();
-    }
-
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, [isSearchingPosts, displayPosts.length]);
+    return () => observer.disconnect();
+  }, [
+    isSearchingPosts,
+    isChangingPostSort,
+    displayPosts.length,
+    hasNextPage,
+    isLoadingMore,
+    isInSearchMode,
+  ]);
 
   // ── Click-outside closes draft dropdown ───────────────────────────────────
   useEffect(() => {
@@ -239,93 +251,165 @@ const BottomSection: React.FC<BottomSectionProps> = () => {
     router.replace(`?${params.toString()}`);
   };
 
-  if (isSearchingPosts) {
-    return (
-      <div className="flex justify-center items-center h-full w-full">
-        <MoonLoader size={150} color="#ffffff" />
-      </div>
-    );
-  }
+  // The list is empty while it is fetched again, either because the search
+  // text changed or because another order was picked
+  const isReordering = isSearchingPosts || isChangingPostSort;
+  const errorMessage = postCardError || searchPostsError;
+  const total = isInSearchMode
+    ? searchPagination?.total
+    : postsPagination?.total;
 
-  if (postCardError || searchPostsError) {
-    return (
-      <div className="flex justify-center items-center h-full w-full text-red-500 text-xl">
-        {postCardError || searchPostsError}
-      </div>
+  const renderCount = () => {
+    if (isReordering) return "Loading posts";
+    if (total === undefined) return null;
+    const amount = (
+      <span className="font-semibold text-foreground">
+        {total.toLocaleString()}
+      </span>
     );
-  }
+    return isInSearchMode ? (
+      <>
+        {amount} {total === 1 ? "result" : "results"} for “{activeSearchQuery}”
+      </>
+    ) : (
+      <>
+        {amount} {total === 1 ? "post" : "posts"}
+      </>
+    );
+  };
 
   return (
     <>
-      <div className="relative">
-        {draftPostsExist ? (
-          <HoverCard>
-            <HoverCardTrigger asChild>
-              <button
-                ref={buttonRef}
-                onClick={handleFloatingButtonClick}
-                className="absolute top-0 right-2 w-8 h-8 bg-indigo-500 text-white rounded-lg flex items-center justify-center z-9"
-                aria-label="Add new post"
-              >
-                <List className="text-lg font-semibold" />
-              </button>
-            </HoverCardTrigger>
-            <HoverCardContent side="right" className="px-1">
-              See draft posts
-            </HoverCardContent>
-          </HoverCard>
-        ) : null}
+      <div className="relative flex h-full flex-col">
+        {/* Count on the left, drafts and the sort switcher on the right */}
+        <div className="flex min-h-[34px] shrink-0 items-center justify-between gap-2 pl-1">
+          <span
+            className="truncate text-[12.5px] text-muted-foreground"
+            aria-live="polite"
+          >
+            {renderCount()}
+          </span>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {draftPostsExist ? (
+              <HoverCard>
+                <HoverCardTrigger asChild>
+                  <button
+                    ref={buttonRef}
+                    onClick={handleFloatingButtonClick}
+                    className="flex h-[30px] w-[30px] items-center justify-center rounded-[9px] border border-black/10 bg-secondary text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-glow dark:border-white/10"
+                    aria-label="See draft posts"
+                  >
+                    <List className="h-4 w-4" />
+                  </button>
+                </HoverCardTrigger>
+                <HoverCardContent side="bottom" className="px-1">
+                  See draft posts
+                </HoverCardContent>
+              </HoverCard>
+            ) : null}
+
+            <SortSwitcher
+              value={postSort}
+              onChange={(sort) => changePostSort(sort, problemTitle)}
+            />
+          </div>
+        </div>
 
         {showDraftPostsDropdown && (
           <div
             ref={dropdownRef}
-            className="absolute top-8 right-2 z-9 p-2 bg-background rounded-xl"
+            className="absolute right-0 top-[38px] z-[9] rounded-xl bg-background p-2"
           >
             <DraftPostDropdown
               draftPosts={draftPosts}
-              isGettingDraftPosts={isGettingDraftPosts}
-              DraftPostError={DraftPostError}
+              isGettingDraftPostData={isGettingDraftPosts}
+              draftPostError={DraftPostError}
               onDraftClick={handleDraftClick}
             />
           </div>
         )}
 
-        <div
-          ref={scrollContainerRef}
-          className="h-[435px] w-full mt-3 overflow-y-auto"
-        >
-          <div className="space-y-3 mr-2 pb-3">
-            {displayPosts.length > 0 ? (
-              <>
-                {displayPosts.map((post, index) => (
-                  <PostCard
-                    key={index}
-                    data={post}
-                    onClick={() => handlePostCardClick(post.id)}
-                    onCommentsClick={() => handlePostCardClick(post.id)}
-                  />
-                ))}
+        <div className="relative min-h-0 flex-1">
+          {isReordering ? (
+            <div className="flex h-full w-full flex-col gap-1 overflow-hidden">
+              {[1, 2, 3, 4].map((i) => (
+                <PostCardSkeleton key={i} />
+              ))}
+            </div>
+          ) : errorMessage ? (
+            <div className="flex h-full w-full items-center justify-center px-6">
+              <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-500">
+                {errorMessage}
+              </div>
+            </div>
+          ) : (
+            <div
+              ref={scrollContainerRef}
+              className="h-full w-full overflow-y-auto"
+            >
+              <div className="flex flex-col gap-0.5 pb-3 pr-1">
+                {displayPosts.length > 0 ? (
+                  <>
+                    {displayPosts.map((post) => (
+                      <PostCard
+                        key={post.id}
+                        data={post}
+                        sort={postSort}
+                        onClick={() => handlePostCardClick(post.id)}
+                        onCommentsClick={() => handlePostCardClick(post.id)}
+                      />
+                    ))}
 
-                {isLoadingMore && (
-                  <div className="flex justify-center py-4">
-                    <MoonLoader size={30} color="#ffffff" />
+                    {/* Watched by the infinite scroll observer */}
+                    {hasNextPage && (
+                      <div
+                        ref={sentinelRef}
+                        aria-hidden="true"
+                        className="h-px"
+                      />
+                    )}
+
+                    {isLoadingMore && (
+                      <div
+                        className="flex justify-center py-4"
+                        role="status"
+                        aria-label="Loading more posts"
+                      >
+                        <Loader2 className="h-5 w-5 animate-spin text-brand" />
+                      </div>
+                    )}
+
+                    {!hasNextPage && (
+                      <p className="pb-2 pt-3 text-center text-[12.5px] text-muted-foreground">
+                        You&apos;ve reached the end
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex h-[320px] w-full flex-col items-center justify-center gap-2 text-center">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-muted text-brand">
+                      {isInSearchMode ? (
+                        <SearchX className="h-5 w-5" />
+                      ) : (
+                        <MessageSquareText className="h-5 w-5" />
+                      )}
+                    </div>
+                    <p className="text-sm font-semibold">
+                      {isInSearchMode
+                        ? "No posts match your search"
+                        : "No posts yet"}
+                    </p>
+                    <p className="max-w-[260px] text-xs text-muted-foreground">
+                      {isInSearchMode
+                        ? "Try a different keyword or clear the search."
+                        : "Be the first to share a solution."}
+                    </p>
                   </div>
                 )}
-
-                {!hasNextPage && displayPosts.length > 0 && (
-                  <p className="text-center text-sm text-muted-foreground pb-2">
-                    You&apos;ve reached the end
-                  </p>
-                )}
-              </>
-            ) : (
-              <div className="flex justify-center items-center h-[400px] w-full text-white">
-                {isInSearchMode
-                  ? "No posts found for your search"
-                  : "No posts found"}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 

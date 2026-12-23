@@ -1,46 +1,74 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BookOpenCheck } from "lucide-react";
-import { useProblemStore } from "@/features/problemStore";
+import axios from "@/lib/axiosInstance";
 import type { CommandBarEntry } from "./commandBarTypes";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
 const SEARCH_DEBOUNCE_MS = 250;
 const MAX_RESULTS = 8;
 
+type SearchedProblem = {
+  title: string;
+  difficulty: "easy" | "medium" | "hard";
+};
+
+type SearchResponse = {
+  // The query these results answer
+  query: string;
+  results: SearchedProblem[];
+  failed: boolean;
+};
+
+const EMPTY_RESPONSE: SearchResponse = {
+  query: "",
+  results: [],
+  failed: false,
+};
+
 /**
- * Live-searches the real problems table (same /problem/searchProblems
- * endpoint and searchResults slice the Problems page search bar uses), so
- * newly added or removed problems show up automatically — the Bar
- * never has its own stale copy of the problem list.
+ * Live-searches the real problems table through /problem/searchProblems.
+ * State is local to the command bar, so searching here does not change the
+ * Problems page results, and a slow reply to an old query is discarded.
  */
 export function useCommandBarProblemSearch(
   searchQuery: string,
   onNavigate: () => void,
-): CommandBarEntry[] {
+) {
   const router = useRouter();
-  const { searchResults, searchProblems } = useProblemStore();
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [response, setResponse] = useState<SearchResponse>(EMPTY_RESPONSE);
+  const query = searchQuery.trim();
 
   useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    if (!searchQuery.trim()) {
+    if (!query) {
+      setResponse(EMPTY_RESPONSE);
       return;
     }
 
-    debounceRef.current = setTimeout(() => {
-      searchProblems(searchQuery);
+    const controller = new AbortController();
+    const timeout = setTimeout(async () => {
+      try {
+        const { data } = await axios.get<SearchedProblem[]>(
+          `${API_URL}/problem/searchProblems`,
+          { params: { query }, signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        setResponse({ query, results: data, failed: false });
+      } catch {
+        if (controller.signal.aborted) return;
+        setResponse({ query, results: [], failed: true });
+      }
     }, SEARCH_DEBOUNCE_MS);
 
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
+      clearTimeout(timeout);
+      controller.abort();
     };
-  }, [searchQuery, searchProblems]);
+  }, [query]);
 
-  return useMemo(() => {
-    if (!searchQuery.trim()) return [];
-
-    return searchResults.slice(0, MAX_RESULTS).map(
+  const items = useMemo(() => {
+    return response.results.slice(0, MAX_RESULTS).map(
       (problem): CommandBarEntry => ({
         id: `problem-${problem.title}`,
         title: problem.title,
@@ -56,5 +84,16 @@ export function useCommandBarProblemSearch(
         },
       }),
     );
-  }, [searchQuery, searchResults, router, onNavigate]);
+  }, [response.results, router, onNavigate]);
+
+  // Derived during render, so the loader shows from the first keystroke
+  // (debounce included) and old results never appear under a new query.
+  const isLoading = query !== "" && response.query !== query;
+  const isCurrent = query !== "" && !isLoading;
+
+  return {
+    items: isCurrent ? items : [],
+    isLoading,
+    hasError: isCurrent && response.failed,
+  };
 }

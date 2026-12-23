@@ -36,16 +36,16 @@ const CameraCaptureDialog: React.FC<CameraCaptureDialogProps> = ({
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center justify-center">
             <button
               type="button"
               onClick={onBack}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="absolute left-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               aria-label="Back"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <DialogTitle className="mb-0">Take a photo</DialogTitle>
+            <DialogTitle className="text-center">Take a photo</DialogTitle>
           </div>
           <DialogDescription className="text-center">
             Center your face in frame and press the shutter.

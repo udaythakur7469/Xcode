@@ -1,11 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { LoginDialog } from "@/components/auth/loginPage/LoginDialog";
-import { SignupDialog } from "@/components/auth/signupPage/SignupDialog";
-import { ForgotPasswordDialog } from "@/components/auth/forgotPasswordPage/ForgotPasswordDialog";
 import { useUserStore } from "@/features/userStore";
+import { useAuthDialog } from "@/hooks/useAuthDialog";
 import Link from "next/link";
 
 type FooterPageProps = {};
@@ -14,10 +12,11 @@ const FooterPage: React.FC<FooterPageProps> = () => {
   const router = useRouter();
   const pathname = usePathname();
 
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [isSignupOpen, setIsSignupOpen] = useState(false);
-  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
-  const { checkAuth, userData } = useUserStore();
+  const userData = useUserStore((state) => state.userData);
+  const isUserAuthenticated = useUserStore(
+    (state) => state.isUserAuthenticated,
+  );
+  const { openLogin, openSignup, openLogout } = useAuthDialog();
 
   const goToAccountPage = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -108,33 +107,49 @@ const FooterPage: React.FC<FooterPageProps> = () => {
                 Account
               </h5>
               <ul className="flex flex-col gap-2.5 text-sm">
-                <li>
-                  <button
-                    type="button"
-                    onClick={goToAccountPage}
-                    className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
-                  >
-                    My Account
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setIsSignupOpen(true)}
-                    className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
-                  >
-                    Sign up
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setIsLoginOpen(true)}
-                    className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
-                  >
-                    Log in
-                  </button>
-                </li>
+                {isUserAuthenticated ? (
+                  <>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={goToAccountPage}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        My Account
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openLogout()}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        Log out
+                      </button>
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openSignup()}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        Sign up
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openLogin()}
+                        className="opacity-80 hover:opacity-100 hover:text-brand transition-colors"
+                      >
+                        Log in
+                      </button>
+                    </li>
+                  </>
+                )}
               </ul>
             </div>
           </div>
@@ -146,38 +161,8 @@ const FooterPage: React.FC<FooterPageProps> = () => {
           </div>
         </div>
       </footer>
-
-      <LoginDialog
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        openSignup={() => {
-          setIsLoginOpen(false);
-          setIsSignupOpen(true);
-        }}
-        openForgotPassword={() => {
-          setIsLoginOpen(false);
-          setIsForgotPasswordOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <SignupDialog
-        isOpen={isSignupOpen}
-        onClose={() => setIsSignupOpen(false)}
-        openLogin={() => {
-          setIsSignupOpen(false);
-          setIsLoginOpen(true);
-        }}
-        onSuccessfulAuth={checkAuth}
-      />
-      <ForgotPasswordDialog
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        openLogin={() => {
-          setIsForgotPasswordOpen(false);
-          setIsLoginOpen(true);
-        }}
-      />
     </>
   );
 };
+
 export default FooterPage;

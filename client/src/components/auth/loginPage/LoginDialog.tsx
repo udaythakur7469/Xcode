@@ -22,18 +22,25 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({
   // non-dismissible through the success-message window.
   const [isBusy, setIsBusy] = useState(false);
 
+  // Switching dialogs no longer closes this one first: closing forgets what
+  // was typed and the post-login destination, and openSignup()/
+  // openForgotPassword() already replace the dialog in one step while keeping
+  // both (see AuthDialogHost).
   const handleOpenSignup = () => {
-    onClose();
     openSignup();
   };
 
   const handleOpenForgotPassword = () => {
-    onClose();
     openForgotPassword();
   };
 
   return (
-    <CustomDialog isOpen={isOpen} onClose={onClose} title="Login" preventClose={isBusy}>
+    <CustomDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Login"
+      preventClose={isBusy}
+    >
       <AnimatePresence mode="wait">
         {isOpen && (
           <motion.div
@@ -57,4 +64,4 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({
       </AnimatePresence>
     </CustomDialog>
   );
-};
+};;

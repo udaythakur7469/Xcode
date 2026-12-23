@@ -633,6 +633,9 @@ model Post {
   postReactions PostReaction[]
   content       String
   isDraftPost   Boolean        @default(false)
+  // Number of times other people opened the full post. Used by the
+  // "Most viewed" sort of the discussion list.
+  views         Int            @default(0)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 }
