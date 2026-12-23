@@ -360,7 +360,7 @@ const FeedbackPage: React.FC<FeedbackPageProps> = ({
             {/* Bar */}
             <div className="h-[10px] bg-secondary rounded-full overflow-hidden relative mt-4 mb-2">
               <div
-                className="h-full rounded-full transition-all duration-[1.4s] ease-out"
+                className="h-full rounded-full transition-all [transition-duration:1.4s] ease-out"
                 style={{
                   width: `${percentile}%`,
                   background: "linear-gradient(90deg, #2563eb, #22d3ee)",
@@ -478,7 +478,7 @@ const FeedbackPage: React.FC<FeedbackPageProps> = ({
                 {/* Progress bar */}
                 <div className="h-[5px] bg-secondary rounded-full overflow-hidden mb-3">
                   <div
-                    className="h-full rounded-full transition-all duration-[1.2s]"
+                    className="h-full rounded-full transition-all [transition-duration:1.2s]"
                     style={{
                       width: `${cat.score ?? 0}%`,
                       background: getProgressColor(cat.score ?? 0),
