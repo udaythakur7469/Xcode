@@ -71,18 +71,18 @@ const FAB: React.FC<FABProps> = ({
       >
         {icon}
 
+      </button>
         {/* Close button */}
         <button
           onClick={(e) => {
             e.stopPropagation();
             onClose();
           }}
-          className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+          className="absolute z-10 -top-1 -right-1 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
           aria-label="Close"
         >
           <X size={12} />
         </button>
-      </button>
 
       {/* Tooltip */}
       <div
