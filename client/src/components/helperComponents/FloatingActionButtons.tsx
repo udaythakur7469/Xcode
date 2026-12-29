@@ -176,7 +176,7 @@ const FloatingActionButtons = () => {
         onOpenChange={setAiChatDialogOpen}
         title={<ChatTitle />}
         dialogType="AIChat"
-        defaultSize={{ width: 700, height: 500 }}
+        defaultSize={{ width: 1000, height: 700 }}
         enableReset={true}
         enableMaximize={true}
         enableSidebar={isUserAuthenticated || isSharedMode}
