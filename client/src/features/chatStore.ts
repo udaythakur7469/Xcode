@@ -81,15 +81,28 @@ export interface MessageNode {
   feedback: MessageFeedback;
   createdAt: string;
   updatedAt: string;
+  // Set on optimistic nodes and carried to the server node, so React keeps
+  // the same element (and does not replay its entry animation).
+  clientKey?: string;
 }
 
 export interface ChatListItem {
   id: string;
   title: string;
+  clientKey?: string;
+  pinned?: boolean;
+}
+
+export interface SharedLink {
+  id: string;
+  title: string;
+  createdAt: string;
+  expiresAt: string | null;
 }
 
 interface ChatListPageResponse {
   chats: ChatListItem[];
+  archivedCount?: number;
   pagination: {
     hasMore: boolean;
     nextCursor: string | null;
@@ -309,6 +322,19 @@ interface ChatState {
   moveChatToTop: (chatId: string) => void;
 
   abortActiveGeneration: () => Promise<void>;
+  highlightChatId: string | null;
+  archivedChats: ChatListItem[];
+  archivedCount: number;
+  archivedCursor: string | null;
+  archivedById: Record<string, boolean>;
+  getArchivedChats: (more?: boolean) => Promise<void>;
+  setChatPinned: (chatId: string, pinned: boolean) => Promise<void>;
+  setChatArchived: (chatId: string, archived: boolean) => Promise<void>;
+  getSharedLinks: () => Promise<SharedLink[]>;
+  revokeSharedLink: (shareId: string) => Promise<void>;
+  exportChat: (chatId: string, title: string) => Promise<void>;
+  highlightChat: (chatId: string) => void;
+  retrySend: (chatId: string, failedMessageId: string) => Promise<void>;
 
   resetStore: () => void;
 
@@ -353,6 +379,50 @@ let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let searchRequestSeq = 0;
 let revealNonce = 0;
 
+// Placeholder ids the user stopped before the server returned a real id
+const pendingAborts = new Set<string>();
+
+const persistAbort = async (messageId: string) => {
+  try {
+    await axios.post(`${API_URL}/chat/abortMessage`, null, {
+      params: { messageId },
+    });
+  } catch (err) {
+    console.error("Failed to persist abort on server:", err);
+  }
+};
+
+type Tree = { nodeMap: Record<string, MessageNode>; activePath: string[] };
+
+// Marker: drop the cached tree so it is fetched again when the chat is reopened
+const RELOAD = null;
+
+// Applies a change to one chat, whether or not it is the one on screen
+const patchChat = (
+  state: ChatState,
+  chatId: string,
+  change: ((nodeMap: Tree["nodeMap"], activePath: string[]) => Tree) | null,
+): Partial<ChatState> => {
+  const chatCache = { ...state.chatCache };
+  if (!change) {
+    delete chatCache[chatId];
+    return { chatCache };
+  }
+  const isActive = state.activeChatId === chatId;
+  const source = isActive ? state : chatCache[chatId];
+  if (!source) return {};
+  const next = change({ ...source.nodeMap }, [...source.activePath]);
+  chatCache[chatId] = next;
+  if (!isActive) return { chatCache };
+  const thinkingId = findThinkingOnPath(next.activePath, next.nodeMap);
+  return {
+    chatCache,
+    ...next,
+    isActivePathGenerating: thinkingId !== null,
+    activePathThinkingMessageId: thinkingId,
+  };
+};
+
 export const useChatStore = create<ChatState>()((set, get) => ({
   activeChatId: null,
   aiModel: "chatgpt",
@@ -384,6 +454,174 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   inputDrafts: {},
   editingState: null,
   problemTitle: null,
+  highlightChatId: null,
+  archivedChats: [],
+  archivedCount: 0,
+  archivedCursor: null,
+  archivedById: {},
+
+  getArchivedChats: async (more = false) => {
+    const cursor = more ? get().archivedCursor : null;
+    try {
+      const res = await axios.get<ChatListPageResponse>(
+        `${API_URL}/chat/getUserChats`,
+        {
+          params: {
+            limit: CHAT_PAGE_SIZE,
+            archived: true,
+            ...(cursor ? { cursor } : {}),
+          },
+        },
+      );
+      const { chats, pagination, archivedCount = 0 } = res.data;
+      set((state) => ({
+        archivedChats: more
+          ? mergeChatListItems(state.archivedChats, chats)
+          : chats,
+        archivedCursor: pagination.nextCursor,
+        archivedCount,
+        archivedById: {
+          ...state.archivedById,
+          ...Object.fromEntries(chats.map((c) => [c.id, true])),
+        },
+      }));
+    } catch (error) {
+      throw new Error(
+        getChatListErrorMessage(error, "Failed to load archived chats"),
+      );
+    }
+  },
+
+  setChatPinned: async (chatId, pinned) => {
+    try {
+      await axios.patch(`${API_URL}/chat/flags`, { chatId, pinned });
+    } catch (error) {
+      throw new Error(getChatListErrorMessage(error, "Failed to update pin"));
+    }
+    const apply = (items: ChatListItem[]) =>
+      items.map((c) => (c.id === chatId ? { ...c, pinned } : c));
+    set((state) => ({
+      userChats: apply(state.userChats),
+      allUserChats: apply(state.allUserChats),
+    }));
+    get().highlightChat(chatId);
+  },
+
+  setChatArchived: async (chatId, archived) => {
+    const chat = [
+      ...get().userChats,
+      ...get().allUserChats,
+      ...get().archivedChats,
+    ].find((c) => c.id === chatId);
+    try {
+      await axios.patch(`${API_URL}/chat/flags`, { chatId, archived });
+    } catch (error) {
+      throw new Error(
+        getChatListErrorMessage(error, "Failed to update archive"),
+      );
+    }
+    const item: ChatListItem = { id: chatId, title: chat?.title ?? "New Chat" };
+    const without = (items: ChatListItem[]) =>
+      items.filter((c) => c.id !== chatId);
+    set((state) => ({
+      userChats: archived
+        ? without(state.userChats)
+        : [item, ...without(state.userChats)],
+      allUserChats: archived
+        ? without(state.allUserChats)
+        : [item, ...without(state.allUserChats)],
+      archivedChats: archived
+        ? [item, ...without(state.archivedChats)]
+        : without(state.archivedChats),
+      archivedCount: Math.max(0, state.archivedCount + (archived ? 1 : -1)),
+      archivedById: { ...state.archivedById, [chatId]: archived },
+    }));
+    if (!archived) get().highlightChat(chatId);
+  },
+
+  getSharedLinks: async () => {
+    try {
+      const res = await axios.get<{ shares: SharedLink[] }>(
+        `${API_URL}/chat/shares`,
+      );
+      return res.data.shares;
+    } catch (error) {
+      throw new Error(
+        getChatListErrorMessage(error, "Failed to load shared links"),
+      );
+    }
+  },
+
+  revokeSharedLink: async (shareId) => {
+    try {
+      await axios.delete(`${API_URL}/chat/share/${shareId}`);
+    } catch (error) {
+      throw new Error(getChatListErrorMessage(error, "Failed to revoke link"));
+    }
+  },
+
+  exportChat: async (chatId, title) => {
+    // The open chat exports the versions on screen; others use the saved path
+    let tree: { nodeMap: Record<string, MessageNode>; activePath: string[] };
+    if (get().activeChatId === chatId && get().activePath.length > 0) {
+      tree = { nodeMap: get().nodeMap, activePath: get().activePath };
+    } else {
+      try {
+        const res = await axios.get(`${API_URL}/chat/getMessages`, {
+          params: { chatId },
+        });
+        const nodes = res.data.nodes as MessageNode[];
+        tree = {
+          nodeMap: Object.fromEntries(nodes.map((n) => [n.id, n])),
+          activePath: res.data.activePath,
+        };
+      } catch (error) {
+        throw new Error(
+          getChatListErrorMessage(error, "Failed to export chat"),
+        );
+      }
+    }
+
+    const sections = tree.activePath
+      .map((id) => tree.nodeMap[id])
+      .filter((n) => n && n.status === "sent")
+      .map((n) => `## ${n.role === "user" ? "You" : "Nova AI"}\n\n${n.text}\n`);
+    if (sections.length === 0) throw new Error("Nothing to export yet");
+
+    const url = URL.createObjectURL(
+      new Blob([`# ${title}\n\n${sections.join("\n")}`], {
+        type: "text/markdown",
+      }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    const name = title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+    link.download = `${name.toLowerCase() || "chat"}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  highlightChat: (chatId) => {
+    set({ highlightChatId: chatId });
+    setTimeout(() => {
+      if (get().highlightChatId === chatId) set({ highlightChatId: null });
+    }, 1500);
+  },
+
+  retrySend: async (chatId, failedMessageId) => {
+    const failed = get().nodeMap[failedMessageId];
+    if (!failed || get().isSendingMessage) return;
+    set((state) =>
+      patchChat(state, chatId, (nodeMap, activePath) => {
+        delete nodeMap[failedMessageId];
+        return {
+          nodeMap,
+          activePath: activePath.filter((id) => id !== failedMessageId),
+        };
+      }),
+    );
+    await get().sendMessage(chatId, failed.text);
+  },
 
   // ── Chat Search defaults ──────────────────────────────────────────────────
   revealTarget: null,
@@ -456,17 +694,25 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     set((state) => ({
       isCreatingChat: true,
       chatCreationError: null,
-      userChats: [{ id: tempId, title: "New Chat" }, ...state.userChats],
+      userChats: [
+        { id: tempId, title: "New Chat", clientKey: tempId },
+        ...state.userChats,
+      ],
       allUserChats: [{ id: tempId, title: "New Chat" }, ...state.allUserChats],
     }));
+
+    get().highlightChat(tempId);
 
     try {
       const res = await axios.post(`${API_URL}/chat/createChat`);
       const realId: string = res.data.chatId;
+      if (get().highlightChatId === tempId) get().highlightChat(realId);
       set((state) => ({
         isCreatingChat: false,
         userChats: state.userChats.map((c) =>
-          c.id === tempId ? { id: realId, title: "New Chat" } : c,
+          c.id === tempId
+            ? { id: realId, title: "New Chat", clientKey: tempId }
+            : c,
         ),
         allUserChats: state.allUserChats.map((c) =>
           c.id === tempId ? { id: realId, title: "New Chat" } : c,
@@ -494,6 +740,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const updatedTitle: string = res.data.chat.title;
 
       set((state) => ({
+        archivedChats: state.archivedChats.map((c) =>
+          c.id === chatId ? { ...c, title: updatedTitle } : c,
+        ),
         userChats: state.userChats.map((chat) =>
           chat.id === chatId ? { ...chat, title: updatedTitle } : chat,
         ),
@@ -541,6 +790,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         inputDrafts: newDrafts,
         userChats: state.userChats.filter((c) => c.id !== chatId),
         allUserChats: state.allUserChats.filter((c) => c.id !== chatId),
+        archivedChats: state.archivedChats.filter((c) => c.id !== chatId),
+        archivedCount: state.archivedChats.some((c) => c.id === chatId)
+          ? state.archivedCount - 1
+          : state.archivedCount,
         editingState:
           state.editingState?.chatId === chatId ? null : state.editingState,
         ...(activeChatId === chatId
@@ -575,10 +828,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (deletedChatIds.has(chatId)) return;
 
     const tempId = `temp-msg-${Date.now()}`;
+    const tempAiId = `temp-a-${Date.now()}`;
     const now = new Date().toISOString();
 
     const optimisticNode: MessageNode = {
       id: tempId,
+      clientKey: tempId,
       chatId,
       parentId: activePath[activePath.length - 1] ?? null,
       text: message,
@@ -589,22 +844,30 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       createdAt: now,
       updatedAt: now,
     };
+    // Shows the typing indicator and Stop button before the server answers
+    const optimisticAi: MessageNode = {
+      ...optimisticNode,
+      id: tempAiId,
+      clientKey: tempAiId,
+      parentId: tempId,
+      text: "",
+      role: "assistant",
+      status: "thinking",
+      aiModel,
+    };
 
-    set((state) => {
-      const newNodeMap = { ...state.nodeMap, [tempId]: optimisticNode };
-      const newActivePath = [...state.activePath, tempId];
-      const newCache = {
-        ...state.chatCache,
-        [chatId]: { nodeMap: newNodeMap, activePath: newActivePath },
-      };
-      return {
-        isSendingMessage: true,
-        messageSendingError: null,
-        nodeMap: newNodeMap,
-        activePath: newActivePath,
-        chatCache: newCache,
-      };
-    });
+    set((state) => ({
+      isSendingMessage: true,
+      messageSendingError: null,
+      ...patchChat(state, chatId, (nodeMap, path) => ({
+        nodeMap: {
+          ...nodeMap,
+          [tempId]: optimisticNode,
+          [tempAiId]: optimisticAi,
+        },
+        activePath: [...path, tempId, tempAiId],
+      })),
+    }));
 
     try {
       const res = await axios.post(
@@ -616,54 +879,51 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       if (get().deletedChatIds.has(chatId)) return;
 
       const { userMessage, aiMessage, activePath: serverPath } = res.data;
+      const stopped = pendingAborts.delete(tempAiId);
 
-      set((state) => {
-        const newNodeMap = { ...state.nodeMap };
-        delete newNodeMap[tempId];
-        newNodeMap[userMessage.id] = { ...userMessage, chatId };
-        newNodeMap[aiMessage.id] = { ...aiMessage, chatId };
+      set((state) => ({
+        isSendingMessage: false,
+        messageSendingError: null,
+        ...patchChat(state, chatId, (nodeMap, path) => {
+          delete nodeMap[tempId];
+          delete nodeMap[tempAiId];
+          nodeMap[userMessage.id] = {
+            ...userMessage,
+            chatId,
+            clientKey: tempId,
+          };
+          nodeMap[aiMessage.id] = {
+            ...aiMessage,
+            chatId,
+            clientKey: tempAiId,
+            ...(stopped ? { status: "aborted" as const } : {}),
+          };
+          return {
+            nodeMap,
+            activePath: serverPath ?? [
+              ...path.filter((id) => id !== tempId && id !== tempAiId),
+              userMessage.id,
+              aiMessage.id,
+            ],
+          };
+        }),
+      }));
 
-        const newActivePath = serverPath ?? [
-          ...state.activePath.filter((id) => id !== tempId),
-          userMessage.id,
-          aiMessage.id,
-        ];
-        const thinkingId = findThinkingOnPath(newActivePath, newNodeMap);
-        const newCache = {
-          ...state.chatCache,
-          [chatId]: { nodeMap: newNodeMap, activePath: newActivePath },
-        };
-
-        return {
-          isSendingMessage: false,
-          messageSendingError: null,
-          nodeMap: newNodeMap,
-          activePath: newActivePath,
-          isActivePathGenerating: thinkingId !== null,
-          activePathThinkingMessageId: thinkingId,
-          chatCache: newCache,
-        };
-      });
-
-      startPolling(chatId, aiMessage.id, set, get);
+      if (stopped) persistAbort(aiMessage.id);
+      else startPolling(chatId, aiMessage.id, set, get);
     } catch (err: any) {
       const msg = err.response?.data?.message ?? "Failed to send message";
-      set((state) => {
-        const newNodeMap = {
-          ...state.nodeMap,
-          [tempId]: { ...state.nodeMap[tempId], status: "error" as const },
-        };
-        const newCache = {
-          ...state.chatCache,
-          [chatId]: { nodeMap: newNodeMap, activePath: state.activePath },
-        };
-        return {
-          isSendingMessage: false,
-          messageSendingError: msg,
-          nodeMap: newNodeMap,
-          chatCache: newCache,
-        };
-      });
+      pendingAborts.delete(tempAiId);
+      set((state) => ({
+        isSendingMessage: false,
+        messageSendingError: msg,
+        ...patchChat(state, chatId, (nodeMap, path) => {
+          delete nodeMap[tempAiId];
+          if (nodeMap[tempId])
+            nodeMap[tempId] = { ...nodeMap[tempId], status: "error" };
+          return { nodeMap, activePath: path.filter((id) => id !== tempAiId) };
+        }),
+      }));
       throw new Error(msg);
     }
   },
@@ -686,6 +946,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
     const optimisticUser: MessageNode = {
       id: tempUserId,
+      clientKey: tempUserId,
       chatId,
       parentId: sourceNode.parentId, // same parent as original = sibling
       text: newText,
@@ -699,6 +960,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
     const optimisticAi: MessageNode = {
       id: tempAiId,
+      clientKey: tempAiId,
       chatId,
       parentId: tempUserId,
       text: "",
@@ -747,6 +1009,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       });
 
       if (get().deletedChatIds.has(chatId)) return;
+      const stopped = pendingAborts.delete(tempAiId);
 
       const {
         newUserMessage,
@@ -755,11 +1018,25 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       } = res.data;
 
       set((state) => {
+        if (state.activeChatId !== chatId)
+          return {
+            isSendingMessage: false,
+            ...patchChat(state, chatId, RELOAD),
+          };
         const newNodeMap = { ...state.nodeMap };
         delete newNodeMap[tempUserId];
         delete newNodeMap[tempAiId];
-        newNodeMap[newUserMessage.id] = { ...newUserMessage, chatId };
-        newNodeMap[aiPlaceholder.id] = { ...aiPlaceholder, chatId };
+        newNodeMap[newUserMessage.id] = {
+          ...newUserMessage,
+          chatId,
+          clientKey: tempUserId,
+        };
+        newNodeMap[aiPlaceholder.id] = {
+          ...aiPlaceholder,
+          chatId,
+          clientKey: tempAiId,
+          ...(stopped ? { status: "aborted" as const } : {}),
+        };
 
         const finalPath = serverPath ?? [
           ...pathToParent,
@@ -782,11 +1059,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         };
       });
 
-      startPolling(chatId, aiPlaceholder.id, set, get);
+      if (stopped) persistAbort(aiPlaceholder.id);
+      else startPolling(chatId, aiPlaceholder.id, set, get);
     } catch (err: any) {
+      pendingAborts.delete(tempAiId);
       const msg = err.response?.data?.message ?? "Failed to create edit branch";
       // Rollback: remove temp nodes, restore original path
       set((state) => {
+        if (state.activeChatId !== chatId)
+          return {
+            isSendingMessage: false,
+            ...patchChat(state, chatId, RELOAD),
+          };
         const newNodeMap = { ...state.nodeMap };
         delete newNodeMap[tempUserId];
         delete newNodeMap[tempAiId];
@@ -825,6 +1109,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
     const optimisticAi: MessageNode = {
       id: tempAiId,
+      clientKey: tempAiId,
       chatId,
       parentId: userMessageId, // sibling of the existing AI response
       text: "",
@@ -868,13 +1153,24 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       });
 
       if (get().deletedChatIds.has(chatId)) return;
+      const stopped = pendingAborts.delete(tempAiId);
 
       const { aiPlaceholder, activePath: serverPath } = res.data;
 
       set((state) => {
+        if (state.activeChatId !== chatId)
+          return {
+            isSendingMessage: false,
+            ...patchChat(state, chatId, RELOAD),
+          };
         const newNodeMap = { ...state.nodeMap };
         delete newNodeMap[tempAiId];
-        newNodeMap[aiPlaceholder.id] = { ...aiPlaceholder, chatId };
+        newNodeMap[aiPlaceholder.id] = {
+          ...aiPlaceholder,
+          chatId,
+          clientKey: tempAiId,
+          ...(stopped ? { status: "aborted" as const } : {}),
+        };
 
         const finalPath = serverPath ?? [...pathToUser, aiPlaceholder.id];
         const thinkingId = findThinkingOnPath(finalPath, newNodeMap);
@@ -893,11 +1189,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         };
       });
 
-      startPolling(chatId, aiPlaceholder.id, set, get);
+      if (stopped) persistAbort(aiPlaceholder.id);
+      else startPolling(chatId, aiPlaceholder.id, set, get);
     } catch (err: any) {
+      pendingAborts.delete(tempAiId);
       const msg = err.response?.data?.message ?? "Failed to regenerate";
       // Rollback
       set((state) => {
+        if (state.activeChatId !== chatId)
+          return {
+            isSendingMessage: false,
+            ...patchChat(state, chatId, RELOAD),
+          };
         const newNodeMap = { ...state.nodeMap };
         delete newNodeMap[tempAiId];
         const newCache = {
@@ -1201,6 +1504,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         };
         const isActive = state.activeChatId === chatId;
         return {
+          archivedById: {
+            ...state.archivedById,
+            [chatId]: res.data.isArchived === true,
+          },
           isGettingChatMessages: false,
           chatMessagesError: null,
           chatCache: newCache,
@@ -1242,9 +1549,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     });
     try {
       const res = await fetchUserChatPage();
-      const { chats, pagination } = res.data;
+      const { chats, pagination, archivedCount = 0 } = res.data;
       set({
         userChats: chats,
+        archivedCount,
         allUserChats: chats,
         nextUserChatsCursor: pagination.nextCursor,
         hasMoreUserChats: pagination.hasMore,
@@ -1287,10 +1595,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         isLoadingMoreUserChats: false,
       }));
     } catch (error) {
-      const msg = getChatListErrorMessage(
-        error,
-        "Failed to load more chats",
-      );
+      const msg = getChatListErrorMessage(error, "Failed to load more chats");
       set({ isLoadingMoreUserChats: false, userChatsPageError: msg });
       throw new Error(msg);
     }
@@ -1341,10 +1646,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         userChatsPageError: null,
       });
     } catch (error) {
-      const msg = getChatListErrorMessage(
-        error,
-        "Failed to load all chats",
-      );
+      const msg = getChatListErrorMessage(error, "Failed to load all chats");
       set({
         isLoadingAllUserChats: false,
         userChatsPageError: msg,
@@ -1410,13 +1712,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       };
     });
 
-    try {
-      await axios.post(`${API_URL}/chat/abortMessage`, null, {
-        params: { messageId },
-      });
-    } catch (err) {
-      console.error("Failed to persist abort on server:", err);
-    }
+    // No server id yet: remember the Stop and apply it when the reply arrives
+    if (messageId.startsWith("temp-")) pendingAborts.add(messageId);
+    else await persistAbort(messageId);
   },
 
   shareChat: async (chatId) => {
@@ -1512,6 +1810,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       isActivePathGenerating: false,
       activePathThinkingMessageId: null,
       deletedChatIds: new Set(),
+      archivedChats: [],
+      archivedCount: 0,
+      archivedCursor: null,
+      archivedById: {},
       userChats: [],
       allUserChats: [],
       nextUserChatsCursor: null,
@@ -1599,7 +1901,11 @@ async function startPolling(
       if (localNode?.status === "aborted")
         return stopPolling(messageId, set, get);
 
-      const updated: MessageNode = { ...res.data.message, chatId };
+      const updated: MessageNode = {
+        ...res.data.message,
+        chatId,
+        clientKey: localNode?.clientKey,
+      };
 
       set((s: any) => {
         // Update in both nodeMap (if active chat) and chatCache
