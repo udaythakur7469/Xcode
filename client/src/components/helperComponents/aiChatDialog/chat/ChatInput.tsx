@@ -1,8 +1,11 @@
 "use client";
 
+import { press } from "./animations";
+import { motion } from "framer-motion";
 import React, { useEffect, useRef, useState } from "react";
 import { SendHorizontal, Square } from "lucide-react";
 import { useChatStore } from "@/features/chatStore";
+import ModelPicker from "./ModelPicker";
 
 type ChatInputProps = {
   onSend: (text: string) => void;
@@ -25,6 +28,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
     activeChatId ? getInputDraft(activeChatId) : "",
   );
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [isFlying, setIsFlying] = useState(false);
 
   // Swap textarea content when active chat changes
   useEffect(() => {
@@ -46,6 +50,8 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const handleSend = () => {
     const trimmed = value.trim();
     if (!trimmed || disabled || isActivePathGenerating) return;
+    setIsFlying(true);
+    setTimeout(() => setIsFlying(false), 400);
     onSend(trimmed);
     setValue("");
     if (activeChatId) clearInputDraft(activeChatId);
@@ -91,75 +97,58 @@ const ChatInput: React.FC<ChatInputProps> = ({
     value.trim().length > 0 && !disabled && !isActivePathGenerating;
 
   return (
-    <div className="px-2 py-2">
-      <div className="flex items-start gap-1">
-        <div className="relative flex-1">
-          <textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              isActivePathGenerating
-                ? "AI is generating a response…"
-                : "Chat with Nova… (Enter to send, Ctrl+Enter for newline)"
+    <div className="px-6 pb-4 pt-2">
+      <div className="mx-auto max-w-[760px] rounded-2xl border border-zinc-700 bg-[#2b2b2e] py-2.5 pl-3 pr-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.4)] transition-[border-color,box-shadow] focus-within:border-[var(--brand)] focus-within:shadow-[0_0_0_3px_var(--brand-muted),0_8px_24px_rgba(0,0,0,0.4)]">
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          aria-label="Message"
+          placeholder={
+            isActivePathGenerating
+              ? "AI is generating a response…"
+              : "Chat with Nova… (Enter to send, Ctrl+Enter for newline)"
+          }
+          disabled={disabled}
+          rows={1}
+          spellCheck={false}
+          className="block max-h-[200px] w-full resize-none border-0 bg-transparent px-2 py-1 text-sm leading-relaxed text-white outline-none placeholder:text-zinc-500 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <div className="mt-1 flex items-center justify-end gap-2.5">
+          <ModelPicker />
+          <motion.button
+            whileTap={press}
+            animate={
+              isFlying
+                ? {
+                    x: [0, 10, -8, 0],
+                    y: [0, -10, 8, 0],
+                    opacity: [1, 0, 0, 1],
+                  }
+                : { x: 0, y: 0, opacity: 1 }
             }
-            disabled={disabled}
-            rows={1}
-            spellCheck={false}
-            className="
-              w-full resize-none
-              min-h-12
-              px-4 py-3
-              rounded-2xl border border-zinc-600
-              bg-zinc-800 text-white text-sm
-              placeholder-zinc-500
-              leading-relaxed outline-none
-              focus:ring-1 focus:ring-[var(--brand)] focus:border-[var(--brand)]
-              disabled:cursor-not-allowed disabled:opacity-50
-              transition-colors
-            "
-          />
+            transition={{ duration: 0.4 }}
+            type="button"
+            onClick={isActivePathGenerating ? handleStop : handleSend}
+            disabled={!isActivePathGenerating && !canSend}
+            title={isActivePathGenerating ? "Stop generation" : "Send"}
+            aria-label={isActivePathGenerating ? "Stop generation" : "Send"}
+            className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] text-white transition-colors ${
+              isActivePathGenerating
+                ? "bg-red-600 hover:bg-red-500"
+                : canSend
+                  ? "bg-[var(--brand)] hover:bg-[var(--brand-dim)]"
+                  : "bg-zinc-700 text-zinc-500"
+            }`}
+          >
+            {isActivePathGenerating ? (
+              <Square size={14} className="fill-white" />
+            ) : (
+              <SendHorizontal size={16} />
+            )}
+          </motion.button>
         </div>
-
-        {/* Stop button — shown while AI is generating on active path */}
-        {isActivePathGenerating ? (
-          <button
-            onClick={handleStop}
-            title="Stop generation"
-            className="
-              flex-shrink-0
-              h-12 w-12
-              flex items-center justify-center
-              rounded-xl
-              bg-red-600 hover:bg-red-500
-              text-white
-              transition-colors duration-150
-            "
-          >
-            <Square size={14} className="fill-white" />
-          </button>
-        ) : (
-          /* Send button — shown when input has text and AI is idle */
-          <button
-            onClick={handleSend}
-            disabled={!canSend}
-            className={`
-              flex-shrink-0
-              h-12 w-12
-              flex items-center justify-center
-              rounded-xl
-              transition-all duration-150
-              ${
-                canSend
-                  ? "bg-[var(--brand)] hover:bg-[var(--brand-dim)] text-white"
-                  : "bg-zinc-700 text-zinc-500 pointer-events-none"
-              }
-            `}
-          >
-            <SendHorizontal size={16} className="-ml-px" />
-          </button>
-        )}
       </div>
     </div>
   );
