@@ -1,4 +1,5 @@
 import React from "react";
+import { motion } from "framer-motion";
 import { LayoutNode } from "../shared/types";
 import { TREE_LAYOUT_CONSTANTS as T2D } from "../shared/types";
 
@@ -52,17 +53,32 @@ const TreeNode: React.FC<TreeNodeProps> = ({
 
   let colorClasses = "";
   if (isSearchMatch) {
-    colorClasses = "border-[#f59e0b] bg-[#f59e0b]/[0.16] text-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.3)]";
+    colorClasses =
+      "border-[#f59e0b] bg-[#f59e0b]/[0.16] text-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.3)]";
   } else if (node.onPath && isUser) {
-    colorClasses = "bg-gradient-to-br from-[var(--brand)] to-[var(--brand-dim)] border-transparent text-white";
+    colorClasses =
+      "bg-gradient-to-br from-[var(--brand)] to-[var(--brand-dim)] border-transparent text-white";
   } else if (node.onPath && !isUser) {
-    colorClasses = "bg-[var(--brand-muted)] border-[var(--brand)] text-[var(--brand)]";
+    colorClasses =
+      "bg-[var(--brand-muted)] border-[var(--brand)] text-[var(--brand)]";
   } else {
     colorClasses = "bg-zinc-800 border-zinc-600 text-zinc-400 opacity-70";
   }
 
   return (
-    <div
+    <motion.div
+      animate={
+        isCurrentMatch
+          ? {
+              boxShadow: [
+                "0 0 0 0px rgba(245,158,11,0.7)",
+                "0 0 0 8px rgba(245,158,11,0.35)",
+                "0 0 0 3px rgba(245,158,11,0.3)",
+              ],
+            }
+          : { boxShadow: "0 0 0 0px rgba(245,158,11,0)" }
+      }
+      transition={{ duration: 0.6, ease: "easeOut" }}
       onClick={onClick}
       onMouseEnter={(e) => onHover(node, e.currentTarget)}
       onMouseLeave={() => onHover(null, null)}
@@ -76,10 +92,10 @@ const TreeNode: React.FC<TreeNodeProps> = ({
       data-fulltext={dataFullText}
       className={`absolute rounded-full flex items-center justify-center text-xs font-bold cursor-pointer z-[1] border-2 transition-colors hover:border-white hover:shadow-[0_0_0_3px_var(--brand-glow)] ${colorClasses} ${
         isSearchDim ? "opacity-20" : ""
-      } ${isCurrentMatch ? "animate-[matchJump_0.6s_ease-out_1]" : ""}`}
+      }`}
     >
       {isUser ? "U" : "AI"}
-    </div>
+    </motion.div>
   );
 };
 
