@@ -1,5 +1,6 @@
 "use client";
 
+import { Spinner } from "@/components/helperComponents/aiChatDialog/motionPrimitives";
 import React, { useEffect, useState } from "react";
 import {
   Dialog,
@@ -224,7 +225,9 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                   >
                     {isSharingChat ? (
                       <span className="flex items-center gap-2 text-muted-foreground">
-                        <Loader2 size={12} className="animate-spin" />
+                        <Spinner>
+                          <Loader2 size={12} />
+                        </Spinner>
                         Creating share link...
                       </span>
                     ) : (
@@ -316,7 +319,9 @@ const ChatShareDialog: React.FC<ShareDialogProps> = ({
                     className={`shrink-0 gap-1.5 text-xs ${SHARE_EMAIL_BUTTON_CLASS}`}
                   >
                     {isSendingChatEmail ? (
-                      <Loader2 size={12} className="animate-spin" />
+                      <Spinner>
+                        <Loader2 size={12} />
+                      </Spinner>
                     ) : emailStatus === "success" ? (
                       <Check size={12} color="green" />
                     ) : (
