@@ -1,5 +1,9 @@
 "use client";
 
+import type { ChatListItem } from "@/features/chatStore";
+import { Spinner } from "@/components/helperComponents/aiChatDialog/motionPrimitives";
+import { rise } from "./chat/animations";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
@@ -15,7 +19,7 @@ import { useChatStore } from "@/features/chatStore";
 import { useUserStore } from "@/features/userStore";
 import ChatSidebar from "./sidebar/ChatSidebar";
 import ChatWindow from "./chat/ChatWindow";
-import { toast } from "sonner";
+import { ChatToastHost, chatToast } from "./chat/chatToast";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GitFork, Loader2, LogIn } from "lucide-react";
 import { SnapshotMessage, SharedChatData } from "@/features/chatStore";
@@ -51,9 +55,7 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
   const userChats = useChatStore((s) => s.userChats);
   const activeChatId = useChatStore((s) => s.activeChatId);
   const isLoadingUserChats = useChatStore((s) => s.isLoadingUserChats);
-  const isLoadingMoreUserChats = useChatStore(
-    (s) => s.isLoadingMoreUserChats,
-  );
+  const isLoadingMoreUserChats = useChatStore((s) => s.isLoadingMoreUserChats);
   const hasMoreUserChats = useChatStore((s) => s.hasMoreUserChats);
   const userChatsPageError = useChatStore((s) => s.userChatsPageError);
   const UserChatsError = useChatStore((s) => s.UserChatsError);
@@ -81,11 +83,8 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
   // (?chatShare=), so this only has to ask for it.
   const { shareChat, isSharingChat } = useChatStore();
   const renameChat = useChatStore((s) => s.renameChat);
-  const {
-    openChatShare,
-    updateChatShareUrl,
-    closeChatShareForChat,
-  } = useChatShareDialog();
+  const { openChatShare, updateChatShareUrl, closeChatShareForChat } =
+    useChatShareDialog();
 
   const handleShareChat = async (chatId: string) => {
     openChatShare(chatId);
@@ -93,7 +92,7 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
       const url = await shareChat(chatId);
       if (!url) {
         closeChatShareForChat(chatId);
-        toast.error("Failed to share chat — please try again");
+        chatToast.error("Failed to share chat — please try again");
         return;
       }
       updateChatShareUrl(chatId, url);
@@ -102,7 +101,53 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
       const errMsg =
         err?.response?.data?.error?.message ||
         "Failed to share chat — please try again";
-      toast.error(errMsg);
+      chatToast.error(errMsg);
+    }
+  };
+
+  // ── Archive / restore ──────────────────────────────────────────────────────
+  const handleArchiveChat = async (chat: ChatListItem, archived: boolean) => {
+    const store = useChatStore.getState();
+    const wasActive = store.activeChatId === chat.id;
+    const reopen = () => {
+      useChatStore.getState().setActiveChatId(chat.id);
+      useChatStore
+        .getState()
+        .getChatMessages(chat.id)
+        .catch(() => {});
+    };
+
+    try {
+      if (archived && wasActive) {
+        setEditingState(null);
+        if (store.isActivePathGenerating) await store.abortActiveGeneration();
+      }
+      await store.setChatArchived(chat.id, archived);
+      if (!archived) {
+        chatToast.success("Chat restored");
+        return;
+      }
+      // The next chat in the list is selected automatically
+      if (wasActive) useChatStore.getState().setActiveChatId(null);
+      chatToast.success("Chat archived", {
+        label: "Undo",
+        run: async () => {
+          try {
+            await useChatStore.getState().setChatArchived(chat.id, false);
+            if (chat.pinned)
+              await useChatStore.getState().setChatPinned(chat.id, true);
+            if (wasActive) reopen();
+          } catch (error) {
+            chatToast.error(
+              error instanceof Error ? error.message : "Could not undo",
+            );
+          }
+        },
+      });
+    } catch (error) {
+      chatToast.error(
+        error instanceof Error ? error.message : "Failed to archive chat",
+      );
     }
   };
 
@@ -235,11 +280,16 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
           setActiveChatId(null);
         }
       }
-    } catch {}
+      chatToast.success("Chat deleted");
+    } catch (error) {
+      chatToast.error(
+        error instanceof Error ? error.message : "Failed to delete chat",
+      );
+    }
   };
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <ChatSidebar
         chats={userChats}
         activeChatId={activeChatId}
@@ -248,6 +298,7 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
         onNewChat={handleNewChat}
         onSelectChat={handleSelectChat}
         onDeleteChat={handleDeleteChat}
+        onArchiveChat={handleArchiveChat}
         onShareChat={handleShareChat}
         onRenameChat={renameChat}
         onLoadMoreChats={loadMoreUserChats}
@@ -283,7 +334,7 @@ export const ChatContainerSidebar: React.FC<SidebarProps> = ({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </MotionConfig>
   );
 };
 
@@ -321,76 +372,70 @@ export const SharedChatFooter: React.FC<SharedChatFooterProps> = ({
 }) => {
   if (isLoadingSharedChat || sharedChatError) return null;
 
+  const bar =
+    "absolute bottom-4 left-6 right-6 z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-[18px] py-3.5";
+
   // ── Already exists banner ──────────────────────────────────────────────────
   if (alreadyExistsChatId) {
     return (
-      <div className="absolute bottom-0 left-0 right-0 z-30 border-t border-amber-500/30 bg-amber-950/60 backdrop-blur-sm px-4 py-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="shrink-0 w-8 h-8 rounded-full bg-amber-500/20 flex items-center justify-center">
-            <GitFork size={15} className="text-amber-400" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-amber-300 leading-tight">
-              You already have this conversation
-            </p>
-            <p className="text-xs text-amber-500/80 mt-0.5">
-              This chat exists in your history — open it instead of creating a
-              duplicate.
-            </p>
-          </div>
+      <motion.div
+        {...rise}
+        key="exists"
+        className={`${bar} border-amber-500/50 bg-amber-950/90`}
+      >
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-amber-300">
+            You already have this conversation
+          </p>
+          <p className="text-sm text-amber-300/80">
+            Open it instead of creating a duplicate.
+          </p>
         </div>
         <button
           onClick={onOpenExisting}
-          className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 text-xs font-bold transition-colors"
+          className="shrink-0 rounded-[10px] bg-amber-500 px-3.5 py-[7px] text-sm font-medium text-amber-950 transition-colors hover:bg-amber-400"
         >
           Open existing
         </button>
-      </div>
+      </motion.div>
     );
   }
 
   // ── Normal footer ──────────────────────────────────────────────────────────
   return (
-    <div className="absolute bottom-0 left-0 right-0 z-30 border-t bg-background px-4 py-3 flex items-center justify-between gap-3 shadow-[0_-4px_16px_rgba(0,0,0,0.12)]">
+    <motion.div {...rise} className={`${bar} border-zinc-700 bg-[#2b2b2e]`}>
       <div className="min-w-0">
-        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-          Shared Conversation
-        </p>
-        <p className="text-xs text-muted-foreground mt-0.5 truncate">
-          {isAuthenticated
-            ? "Fork this conversation to continue chatting"
-            : "Sign in to continue this conversation"}
+        <p className="text-sm font-semibold text-white">Shared conversation</p>
+        <p className="text-sm text-zinc-400">
+          {isAuthenticated ? "Fork this conversation" : "Sign in"} to continue
+          chatting
         </p>
       </div>
-
-      {isAuthenticated ? (
-        <button
-          onClick={onFork}
-          disabled={isForking}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold shrink-0 hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed"
-        >
-          {isForking ? (
-            <>
-              <Loader2 size={14} className="animate-spin" />
-              Creating copy…
-            </>
-          ) : (
-            <>
-              <GitFork size={14} />
-              Continue this chat
-            </>
-          )}
-        </button>
-      ) : (
-        <button
-          onClick={onOpenLogin}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold shrink-0 hover:opacity-90 transition-opacity"
-        >
-          <LogIn size={14} />
-          Sign in to continue this chat
-        </button>
-      )}
-    </div>
+      <button
+        onClick={isAuthenticated ? onFork : onOpenLogin}
+        disabled={isForking}
+        className="flex shrink-0 items-center gap-2 rounded-[10px] bg-[var(--brand-dim)] px-3.5 py-[7px] text-sm font-medium text-white transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {isForking ? (
+          <>
+            <Spinner>
+              <Loader2 size={14} />
+            </Spinner>
+            Creating copy…
+          </>
+        ) : isAuthenticated ? (
+          <>
+            <GitFork size={14} />
+            Continue this chat
+          </>
+        ) : (
+          <>
+            <LogIn size={14} />
+            Sign in to continue this chat
+          </>
+        )}
+      </button>
+    </motion.div>
   );
 };
 
@@ -477,14 +522,17 @@ export const ChatContainerWindow: React.FC<WindowProps> = ({
       await getUserChats();
       moveChatToTop(newChatId);
       setActiveChatId(newChatId);
+      useChatStore.getState().highlightChat(newChatId);
       await getChatMessages(newChatId);
 
-      toast.success("Chat added to your conversations");
+      chatToast.success("Chat added to your conversations");
     } catch (err: any) {
       if (err.alreadyForked && err.existingChatId) {
         setAlreadyExistsChat(err.existingChatId); // ← show banner, don't clear shared mode
       } else {
-        toast.error(err?.message ?? "Failed to fork chat — please try again");
+        chatToast.error(
+          err?.message ?? "Failed to fork chat — please try again",
+        );
       }
     }
   };
@@ -528,52 +576,27 @@ export const ChatContainerWindow: React.FC<WindowProps> = ({
     } catch {}
   };
 
+  // position:relative so the absolute-positioned SharedChatFooter
+  // anchors to this container, not the viewport.
   return (
-    // position:relative so the absolute-positioned SharedChatFooter
-    // anchors to this container, not the viewport.
-    <div className="relative h-full w-full flex flex-col overflow-hidden">
-      <ChatWindow
-        activeChatId={activeChatId}
-        isLoading={isGettingChatMessages}
-        error={chatMessagesError}
-        isSendingMessage={isSendingMessage}
-        isAuthenticated={isUserAuthenticated}
-        onSend={handleSend}
-        onOpenLogin={onOpenLogin}
-        onOpenSignup={onOpenSignup}
-        // Presentation mode props — ChatWindow uses these to render the
-        // shared messages read-only and hide the chat input.
-        isSharedMode={isSharedMode}
-        sharedChatData={isSharedMode ? sharedChatData : null}
-        isLoadingSharedChat={isSharedMode ? isLoadingSharedChat : false}
-        sharedChatError={isSharedMode ? sharedChatError : null}
-        onStartOwnChat={async () => {
-          const params = new URLSearchParams(searchParams.toString());
-          params.delete("sharedChat");
-          router.replace(
-            params.toString()
-              ? `?${params.toString()}`
-              : window.location.pathname,
-          );
-          if (isUserAuthenticated) {
-            await getUserChats();
-          }
-        }}
-      />
-
-      {/* Sticky footer — only visible in presentation mode */}
-      {isSharedMode && shareIdFromUrl && (
-        <SharedChatFooter
+    <MotionConfig reducedMotion="user">
+      <div className="relative h-full w-full flex flex-col overflow-hidden">
+        <ChatWindow
+          activeChatId={activeChatId}
+          isLoading={isGettingChatMessages}
+          error={chatMessagesError}
+          isSendingMessage={isSendingMessage}
           isAuthenticated={isUserAuthenticated}
-          isForking={isForking}
-          isLoadingSharedChat={isLoadingSharedChat}
-          sharedChatError={sharedChatError}
-          shareIdFromUrl={shareIdFromUrl}
-          onFork={handleFork}
-          onOpenLogin={handleOpenLoginForFork}
-          alreadyExistsChatId={alreadyExistsChat}
-          onOpenExisting={() => {
-            if (!alreadyExistsChat) return;
+          onSend={handleSend}
+          onOpenLogin={onOpenLogin}
+          onOpenSignup={onOpenSignup}
+          // Presentation mode props — ChatWindow uses these to render the
+          // shared messages read-only and hide the chat input.
+          isSharedMode={isSharedMode}
+          sharedChatData={isSharedMode ? sharedChatData : null}
+          isLoadingSharedChat={isSharedMode ? isLoadingSharedChat : false}
+          sharedChatError={isSharedMode ? sharedChatError : null}
+          onStartOwnChat={async () => {
             const params = new URLSearchParams(searchParams.toString());
             params.delete("sharedChat");
             router.replace(
@@ -581,19 +604,84 @@ export const ChatContainerWindow: React.FC<WindowProps> = ({
                 ? `?${params.toString()}`
                 : window.location.pathname,
             );
-            getUserChats().then(async () => {
-              await getAllUserChats();
-              moveChatToTop(alreadyExistsChat);
-              setActiveChatId(alreadyExistsChat);
-              getChatMessages(alreadyExistsChat);
-            }).catch((error) =>
-              toast.error(
-                error instanceof Error ? error.message : "Failed to load chat",
-              ),
-            );
+            if (isUserAuthenticated) {
+              await getUserChats();
+            }
           }}
         />
-      )}
-    </div>
+
+        <AnimatePresence>
+          {isForking && (
+            <motion.div
+              role="status"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-[#1c1c1e]/90"
+            >
+              <motion.span
+                className="flex h-16 w-16 items-center justify-center rounded-full border border-[var(--brand)] bg-[var(--brand-muted)]"
+                animate={{
+                  scale: [1, 1.12],
+                  boxShadow: [
+                    "0 0 0px rgba(34,197,94,0)",
+                    "0 0 32px rgba(34,197,94,0.4)",
+                  ],
+                }}
+                transition={{
+                  duration: 0.7,
+                  ease: "easeInOut",
+                  repeat: Infinity,
+                  repeatType: "reverse",
+                }}
+              >
+                <GitFork size={28} className="text-[var(--brand)]" />
+              </motion.span>
+              <b className="text-sm text-white">Creating your copy…</b>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <ChatToastHost />
+
+        {/* Sticky footer — only visible in presentation mode */}
+        {isSharedMode && shareIdFromUrl && (
+          <SharedChatFooter
+            isAuthenticated={isUserAuthenticated}
+            isForking={isForking}
+            isLoadingSharedChat={isLoadingSharedChat}
+            sharedChatError={sharedChatError}
+            shareIdFromUrl={shareIdFromUrl}
+            onFork={handleFork}
+            onOpenLogin={handleOpenLoginForFork}
+            alreadyExistsChatId={alreadyExistsChat}
+            onOpenExisting={() => {
+              if (!alreadyExistsChat) return;
+              const params = new URLSearchParams(searchParams.toString());
+              params.delete("sharedChat");
+              router.replace(
+                params.toString()
+                  ? `?${params.toString()}`
+                  : window.location.pathname,
+              );
+              getUserChats()
+                .then(async () => {
+                  await getAllUserChats();
+                  moveChatToTop(alreadyExistsChat);
+                  setActiveChatId(alreadyExistsChat);
+                  getChatMessages(alreadyExistsChat);
+                })
+                .catch((error) =>
+                  chatToast.error(
+                    error instanceof Error
+                      ? error.message
+                      : "Failed to load chat",
+                  ),
+                );
+            }}
+          />
+        )}
+      </div>
+    </MotionConfig>
   );
 };
