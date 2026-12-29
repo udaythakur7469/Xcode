@@ -660,6 +660,10 @@ model Chat {
 
   sourceChatId String?
 
+  // Sidebar organisation
+  pinnedAt   DateTime?
+  archivedAt DateTime?
+
   // Timestamps
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -667,6 +671,7 @@ model Chat {
   @@index([userId, createdAt])
   @@index([userId, sourceShareId])
   @@index([userId, sourceChatId])
+  @@index([userId, archivedAt, updatedAt])
 }
 
 // =========================================================
