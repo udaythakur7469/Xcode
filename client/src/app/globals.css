@@ -231,11 +231,6 @@ p, h1 {
 }
 
 /* ── Node Search: pulse on the current in-graph search match (amber) ── */
-@keyframes matchJump {
-  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); }
-  50% { box-shadow: 0 0 0 8px rgba(245, 158, 11, 0.35); }
-  100% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.3); }
-}
 
 /* ── FAB: green glow pulse (matches ui-refactor-demo.html) ── */
 @keyframes fab-pulse-glow {
@@ -451,4 +446,8 @@ p, h1 {
 }
 
 */
+
+
+/* ── AI chat dialog ─────────────────────────────────────────── */
+.nova-chat textarea:focus-visible, .nova-rename:focus-visible { outline: none !important; box-shadow: none !important; }
 
