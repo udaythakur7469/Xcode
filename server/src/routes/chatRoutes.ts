@@ -16,6 +16,9 @@ import {
   getSharedChat,
   forkSharedChat,
   sendChatEmail,
+  updateChatFlags,
+  getMyShares,
+  revokeShare,
 } from "../controllers/chatController.js";
 import { searchMessages } from "../controllers/searchController.js";
 import { authMiddleware } from "../middlewares/authMiddleware.js";
@@ -67,6 +70,15 @@ router.route("/shared/:shareId").get(readLimiter, getSharedChat);
 
 // POST /api/chatShare/fork — auth required, forks snapshot into user's chats
 router.route("/fork").post(authMiddleware, readLimiter, forkSharedChat);
+
+// PATCH /api/chat/flags — pin or archive a chat
+router.route("/flags").patch(authMiddleware, updateChatFlags);
+
+// GET /api/chat/shares — the user's live shared links
+router.route("/shares").get(authMiddleware, readLimiter, getMyShares);
+
+// DELETE /api/chat/share/:shareId — revoke a shared link
+router.route("/share/:shareId").delete(authMiddleware, readLimiter, revokeShare);
 
 router.post("/email", authMiddleware, readLimiter, sendChatEmail);
 
