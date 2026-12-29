@@ -1,5 +1,5 @@
+import { Skeleton } from "@/components/helperComponents/aiChatDialog/motionPrimitives";
 import type { SearchScope } from "@/features/chatStore";
-import { Skeleton } from "@/components/ui/skeleton";
 
 interface NodeTreeSkeletonProps {
   scope: SearchScope;
