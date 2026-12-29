@@ -1,10 +1,13 @@
 "use client";
 
+import { rise } from "./animations";
+import { motion } from "framer-motion";
 import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { useChatStore, selectVisibleMessages } from "@/features/chatStore";
 import ChatBubble from "./ChatBubble";
 import { ChatMessageListSkeleton } from "./ChatMessageListSkeleton";
+import { chatToast } from "./chatToast";
 
 const INITIAL_MESSAGE_COUNT = 10;
 const OLDER_MESSAGE_BATCH_SIZE = 20;
@@ -30,8 +33,9 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
     scrollTop: number;
   } | null>(null);
   const isPrepending = useRef(false);
-  const [visibleMessageCount, setVisibleMessageCount] =
-    useState(INITIAL_MESSAGE_COUNT);
+  const [visibleMessageCount, setVisibleMessageCount] = useState(
+    INITIAL_MESSAGE_COUNT,
+  );
   const [isAtBottom, setIsAtBottom] = useState(true);
 
   // Subscribe to the flat visible message list derived from activePath + nodeMap
@@ -39,6 +43,10 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   const isActivePathGenerating = useChatStore((s) => s.isActivePathGenerating);
   const createRegenerateBranch = useChatStore((s) => s.createRegenerateBranch);
   const createEditBranch = useChatStore((s) => s.createEditBranch);
+  const retrySend = useChatStore((s) => s.retrySend);
+  const isArchived = useChatStore((s) =>
+    s.activeChatId ? s.archivedById[s.activeChatId] === true : false,
+  );
 
   const revealTarget = useChatStore((s) => s.revealTarget);
   const clearRevealTarget = useChatStore((s) => s.clearRevealTarget);
@@ -93,7 +101,9 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
 
       observer.observe(container, { childList: true, subtree: true });
       container.addEventListener("wheel", stopFollowing, { passive: true });
-      container.addEventListener("touchstart", stopFollowing, { passive: true });
+      container.addEventListener("touchstart", stopFollowing, {
+        passive: true,
+      });
       container.addEventListener("pointerdown", stopFollowing);
       const timeout = setTimeout(() => observer.disconnect(), 500);
 
@@ -218,7 +228,8 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
 
     // Highlight ONLY the bubble's own border — `target` is the full-width
     // row wrapper, so animating it would light up the whole horizontal strip.
-    const bubble = target.querySelector<HTMLElement>("[data-message-bubble]") ?? target;
+    const bubble =
+      target.querySelector<HTMLElement>("[data-message-bubble]") ?? target;
     bubble.animate(
       [
         { boxShadow: "0 0 0 0 rgba(34,197,94,0)" },
@@ -239,7 +250,10 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
     });
     observer.observe(container, { childList: true, subtree: true });
     container.addEventListener("wheel", stop, { passive: true, once: true });
-    container.addEventListener("touchstart", stop, { passive: true, once: true });
+    container.addEventListener("touchstart", stop, {
+      passive: true,
+      once: true,
+    });
     container.addEventListener("mousedown", stop, { once: true });
 
     const settle = setTimeout(() => {
@@ -275,30 +289,38 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
     return <ChatMessageListSkeleton />;
   }
 
-  if (!activeChatId) {
+  if (!activeChatId || messages.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-zinc-500">
-        Select a chat or create a new one
-      </div>
+      <motion.div
+        {...rise}
+        key={activeChatId}
+        className="flex h-full flex-col items-center justify-center px-6 text-center text-sm text-zinc-400"
+      >
+        <b className="mb-1 text-xl font-semibold text-white">Nova AI</b>
+        {activeChatId
+          ? "Start the conversation by sending a message"
+          : "Select a chat or create a new one"}
+      </motion.div>
     );
   }
 
-  if (messages.length === 0) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-zinc-500">
-        Start the conversation by sending a message
-      </div>
+  const showError = (error: unknown) =>
+    chatToast.error(
+      error instanceof Error ? error.message : "Something went wrong",
     );
-  }
 
   const handleRegenerate = (userMessageId: string) => {
     if (!activeChatId) return;
-    createRegenerateBranch(activeChatId, userMessageId);
+    createRegenerateBranch(activeChatId, userMessageId).catch(showError);
   };
 
   const handleEditSave = (userMessageId: string, newText: string) => {
     if (!activeChatId) return;
-    createEditBranch(activeChatId, userMessageId, newText);
+    createEditBranch(activeChatId, userMessageId, newText).catch(showError);
+  };
+
+  const handleRetry = (messageId: string) => {
+    retrySend(activeChatId, messageId).catch(showError);
   };
 
   return (
@@ -306,27 +328,36 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="h-full overflow-y-auto px-3 py-2"
+        className="h-full overflow-y-auto px-6 pb-2 pt-6"
         style={{ overscrollBehavior: "contain" }}
       >
-        {hasOlderMessages && (
-          <div className="pb-2 text-center text-[11px] text-zinc-500">
-            Scroll up to load older messages
-          </div>
-        )}
-        {visibleMessages.map((msg) => (
-          <ChatBubble
-            key={msg.id}
-            message={msg}
-            isActivePathGenerating={isActivePathGenerating}
-            onRegenerate={handleRegenerate}
-            onEditSave={handleEditSave}
-            chatId={activeChatId}
-          />
-        ))}
+        <motion.div
+          {...rise}
+          key={activeChatId}
+          className="mx-auto max-w-[760px]"
+        >
+          {hasOlderMessages && (
+            <div className="pb-2 text-center text-[11px] text-zinc-500">
+              Scroll up to load older messages
+            </div>
+          )}
+          {visibleMessages.map((msg, index) => (
+            <ChatBubble
+              key={msg.clientKey ?? msg.id}
+              message={msg}
+              isLast={index === visibleMessages.length - 1}
+              isActivePathGenerating={isActivePathGenerating || isArchived}
+              onRegenerate={handleRegenerate}
+              onEditSave={handleEditSave}
+              onRetry={handleRetry}
+              chatId={activeChatId}
+            />
+          ))}
+        </motion.div>
       </div>
       {!isAtBottom && (
-        <button
+        <motion.button
+          {...rise}
           type="button"
           onClick={scrollToLatest}
           aria-label="Scroll to latest message"
@@ -334,7 +365,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
           className="absolute bottom-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-zinc-600 bg-zinc-800 text-zinc-100 shadow-lg transition-colors hover:bg-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
         >
           <ArrowDown size={18} />
-        </button>
+        </motion.button>
       )}
     </div>
   );
