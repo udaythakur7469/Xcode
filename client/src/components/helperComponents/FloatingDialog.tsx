@@ -95,15 +95,38 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
   overlayContent,
   overlayVisible = false,
 }) => {
-  const [size, setSize] = useState(() => load(dialogType, "size", defaultSize));
+  // The AI chat has its own larger layout. Its storage keys are versioned so a
+  // size saved by the old design does not override the new default.
+  const isAIChat = dialogType === "AIChat";
+  const storageKey = isAIChat ? "AIChat_v2" : dialogType;
+  const fittedDefaultSize = () =>
+    isAIChat && typeof window !== "undefined"
+      ? {
+          width: Math.min(defaultSize.width, window.innerWidth * 0.94),
+          height: Math.min(defaultSize.height, window.innerHeight * 0.9),
+        }
+      : defaultSize;
+  const sidebarPercentFor = (width: number) =>
+    isAIChat ? Math.min(70, (264 / width) * 100) : 31.1;
+  const isNarrow = () =>
+    typeof window !== "undefined" && window.innerWidth < 640;
+
+  const [size, setSize] = useState(() =>
+    load(storageKey, "size", fittedDefaultSize()),
+  );
   const [isResizing, setIsResizing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [resizeDirection, setResizeDirection] = useState("");
   const [isMaximized, setIsMaximized] = useState(() =>
-    load(dialogType, "isMaximized", false),
+    load(storageKey, "isMaximized", false),
   );
-  const [isSidebarOpen, setIsSidebarOpen] = useState(enableSidebar);
-  const [sidebarWidthPercent, setSidebarWidthPercent] = useState(31.1);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
+    isAIChat && isNarrow() ? false : enableSidebar,
+  );
+  const [sidebarWidthPercent, setSidebarWidthPercent] = useState(() =>
+    sidebarPercentFor(size.width),
+  );
+  const userResizedSidebar = useRef(false);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [preMaximizeState, setPreMaximizeState] = useState<{
     size: { width: number; height: number };
@@ -113,7 +136,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
     if (typeof window === "undefined") return defaultPosition;
 
     const saved = load<{ x: number; y: number } | null>(
-      dialogType,
+      storageKey,
       "position",
       null,
     );
@@ -126,9 +149,10 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       };
     }
 
+    const fitted = fittedDefaultSize();
     return {
-      x: Math.max(0, window.innerWidth / 2 - defaultSize.width / 2),
-      y: Math.max(0, window.innerHeight / 2 - defaultSize.height / 2),
+      x: Math.max(0, window.innerWidth / 2 - fitted.width / 2),
+      y: Math.max(0, window.innerHeight / 2 - fitted.height / 2),
     };
   });
 
@@ -139,7 +163,16 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
   const dragOffset = useRef({ x: 0, y: 0 });
   const sidebarResizeStart = useRef({ x: 0, widthPercent: 0 });
 
-  const savedSidebarWidthPercent = useRef(31.1);
+  const savedSidebarWidthPercent = useRef(sidebarWidthPercent);
+
+  // Keep the AI chat sidebar at a fixed pixel width until the user drags it
+  useEffect(() => {
+    if (!isAIChat || userResizedSidebar.current) return;
+    const percent = sidebarPercentFor(size.width);
+    savedSidebarWidthPercent.current = percent;
+    setSidebarWidthPercent(percent);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.width]);
 
   // Lock the page's own scroll while this dialog is open.
   //
@@ -299,7 +332,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
 
   // Sync motion value when sidebar should be open initially
   useEffect(() => {
-    if (enableSidebar) {
+    if (enableSidebar && isSidebarOpen && !forceSidebarClosed) {
       motionSidebarWidthPercent.set(sidebarWidthPercent);
     }
   }, [enableSidebar, motionSidebarWidthPercent, sidebarWidthPercent]);
@@ -312,7 +345,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       motionSidebarWidthPercent.set(0);
       // Delay the DOM removal so the animation can play
       setTimeout(() => setIsSidebarOpen(false), 300);
-    } else {
+    } else if (!(isAIChat && isNarrow())) {
       // Restore: open sidebar and animate back to saved width
       setIsSidebarOpen(true);
       requestAnimationFrame(() => {
@@ -353,14 +386,14 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
 
   // Persist to sessionStorage — survives reload, clears on tab close
   useEffect(() => {
-    save(dialogType, "size", size);
-  }, [dialogType, size]);
+    save(storageKey, "size", size);
+  }, [storageKey, size]);
   useEffect(() => {
-    save(dialogType, "position", position);
-  }, [dialogType, position]);
+    save(storageKey, "position", position);
+  }, [storageKey, position]);
   useEffect(() => {
-    save(dialogType, "isMaximized", isMaximized);
-  }, [dialogType, isMaximized]);
+    save(storageKey, "isMaximized", isMaximized);
+  }, [storageKey, isMaximized]);
 
   // Boundary-aware position setter
   const setBoundaryPosition = useCallback(
@@ -414,6 +447,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
         );
 
         // During manual resize, update both motion value and state instantly (no spring)
+        userResizedSidebar.current = true;
         setSidebarWidthPercent(newPercent);
         savedSidebarWidthPercent.current = newPercent;
         motionSidebarWidthPercent.set(newPercent);
@@ -514,30 +548,31 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
 
   // Reset to default position and size with smooth animation
   const handleReset = () => {
-    clear(dialogType, "size");
-    clear(dialogType, "position");
-    clear(dialogType, "isMaximized");
+    clear(storageKey, "size");
+    clear(storageKey, "position");
+    clear(storageKey, "isMaximized");
+
+    userResizedSidebar.current = false;
+    const nextSize = fittedDefaultSize();
 
     if (typeof window !== "undefined") {
       const yOffset = dialogType === "CommandBar" ? -100 : 0;
 
       const centeredPosition = {
-        x: Math.max(0, window.innerWidth / 2 - defaultSize.width / 2),
-        y: Math.max(
-          0,
-          window.innerHeight / 2 - defaultSize.height / 2 + yOffset,
-        ),
+        x: Math.max(0, window.innerWidth / 2 - nextSize.width / 2),
+        y: Math.max(0, window.innerHeight / 2 - nextSize.height / 2 + yOffset),
       };
 
-      setSize(defaultSize);
+      setSize(nextSize);
       setPosition(centeredPosition);
       setIsMaximized(false);
 
       // Animate sidebar back to 31.1% if it's open
       if (isSidebarOpen && !forceSidebarClosed) {
-        motionSidebarWidthPercent.set(31.1);
-        setSidebarWidthPercent(31.1);
-        savedSidebarWidthPercent.current = 31.1;
+        const percent = sidebarPercentFor(nextSize.width);
+        motionSidebarWidthPercent.set(percent);
+        setSidebarWidthPercent(percent);
+        savedSidebarWidthPercent.current = percent;
       }
     } else {
       setSize(defaultSize);
@@ -691,7 +726,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       duration: reduceMotion ? 1200 : 1600,
       easing: "linear",
     });
-  };;
+  };
 
   // Handle click outside to trigger blink effect
   const handleOverlayClick = (e: React.MouseEvent) => {
@@ -731,7 +766,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
             transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
-            className="bg-background border rounded-lg shadow-lg relative flex flex-col"
+            className={`bg-background border relative flex flex-col ${
+              isAIChat
+                ? `nova-chat border-zinc-700 shadow-[0_30px_80px_rgba(0,0,0,0.75),0_0_60px_rgba(34,197,94,0.08)] ${isMaximized ? "rounded-none" : "rounded-2xl"}`
+                : "rounded-lg shadow-lg"
+            }`}
             style={{
               width: springWidth,
               height: springHeight,
@@ -749,7 +788,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
             <div
               ref={glowRef}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-lg opacity-0"
+              className={`pointer-events-none absolute inset-0 opacity-0 ${isAIChat ? "rounded-2xl" : "rounded-lg"}`}
             />
             {/* Edge Handles - Extended 20px on each side */}
             {/* Left */}
@@ -861,7 +900,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
 
             {/* Header */}
             <div
-              className="cursor-move active:cursor-grabbing p-3 flex flex-row items-center justify-between bg-gradient-to-b from-[var(--brand-muted)] to-transparent border-b border-[var(--border)]/10"
+              className={`cursor-move active:cursor-grabbing flex flex-row items-center justify-between bg-gradient-to-b from-[var(--brand-muted)] to-transparent border-b ${
+                isAIChat
+                  ? "rounded-t-2xl border-zinc-700 px-4 py-3"
+                  : "p-3 border-[var(--border)]/10"
+              }`}
               onMouseDown={handleDragMouseDown}
             >
               <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -885,10 +928,13 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
                     }
                     disabled={forceSidebarClosed}
                   >
-                    {isSidebarOpen ? (
+                    {isSidebarOpen && !isAIChat ? (
                       <X strokeWidth={3} className="text-green-500" />
                     ) : (
-                      <Menu strokeWidth={3} className="text-green-500" />
+                      <Menu
+                        strokeWidth={3}
+                        className={isAIChat ? "text-white" : "text-green-500"}
+                      />
                     )}
                   </Button>
                 )}
@@ -909,7 +955,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
                     variant="secondary"
                     onClick={handleMaximize}
                     onMouseDown={(e) => e.stopPropagation()}
-                    className="text-small text-[var(--brand)] hover:text-[var(--brand)] hover:bg-[var(--brand-muted)] rounded p-2"
+                    className={
+                      isAIChat
+                        ? "h-8 w-8 rounded-md bg-transparent p-0 hover:bg-white/10 text-white hover:text-white"
+                        : "text-small text-[var(--brand)] hover:text-[var(--brand)] hover:bg-[var(--brand-muted)] rounded p-2"
+                    }
                     title={isMaximized ? "Minimize" : "Maximize"}
                   >
                     {isMaximized ? (
@@ -924,7 +974,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
                     variant="secondary"
                     onClick={handleReset}
                     onMouseDown={(e) => e.stopPropagation()}
-                    className="text-small text-yellow-300 hover:text-yellow-500 hover:bg-yellow-900 rounded p-2"
+                    className={
+                      isAIChat
+                        ? "h-8 w-8 rounded-md bg-transparent p-0 hover:bg-white/10 text-white hover:text-white"
+                        : "text-small text-yellow-300 hover:text-yellow-500 hover:bg-yellow-900 rounded p-2"
+                    }
                     title="Reset position and size"
                   >
                     <RotateCcw strokeWidth={3} />
@@ -934,7 +988,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
                   variant="secondary"
                   onClick={() => onOpenChange(false)}
                   onMouseDown={(e) => e.stopPropagation()}
-                  className="text-small text-red-500 hover:text-red-500 hover:bg-red-900 rounded p-2"
+                  className={
+                    isAIChat
+                      ? "h-8 w-8 rounded-md bg-transparent p-0 hover:bg-white/10 text-red-400 hover:text-red-400"
+                      : "text-small text-red-500 hover:text-red-500 hover:bg-red-900 rounded p-2"
+                  }
                   title="Close"
                 >
                   <X strokeWidth={3} />
@@ -947,7 +1005,11 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
               {/* Sidebar - Always render when open OR animating closed */}
               {enableSidebar && (
                 <motion.div
-                  className="relative overflow-hidden flex-shrink-0"
+                  className={`overflow-hidden flex-shrink-0 ${
+                    isAIChat && isNarrow()
+                      ? "absolute bottom-0 left-0 top-[57px] z-20 bg-background"
+                      : "relative"
+                  }`}
                   style={{
                     width: springSidebarWidthPx,
                     display:
@@ -958,7 +1020,7 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
                 >
                   <div
                     className={`h-full rounded-bl-lg overflow-auto ${
-                      dialogType === "AIChat" ? "border" : ""
+                      isAIChat ? "border-r border-zinc-700" : ""
                     }`}
                     style={{ overscrollBehavior: "contain" }}
                   >
@@ -978,8 +1040,8 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
               {/* Main Content */}
               <div
                 className={`flex-1 ${
-                  dialogType === "AIChat"
-                    ? "border overflow-hidden"
+                  isAIChat
+                    ? "min-w-0 overflow-hidden"
                     : "border px-2 pb-2 overflow-auto"
                 } ${isSidebarOpen ? "" : "rounded-b-lg"}`}
                 style={
@@ -1012,6 +1074,6 @@ const FloatingDialog: React.FC<FloatingDialogProps> = ({
       )}
     </AnimatePresence>
   );
-};;;;
+};;;;;;
 
 export default FloatingDialog;
