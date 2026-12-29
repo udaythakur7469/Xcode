@@ -758,6 +758,7 @@ export const getMessages = async (req, res, next) => {
       success: true,
       nodes: processedMessages,
       activePath,
+      isArchived: chat.archivedAt !== null,
     });
   } catch (error) {
     logger.error("error in getMessages controller", error);
@@ -807,8 +808,28 @@ export const getChats = async (req, res, next) => {
       };
     }
 
+    // ?archived=true pages through archived chats. The normal list pages through
+    // unpinned chats, and its first page also carries every pinned chat.
+    const archived = req.query.archived === "true";
+    const listFilter = archived
+      ? { archivedAt: { not: null } }
+      : { archivedAt: null, pinnedAt: null };
+    const isFirstPage = req.query.cursor === undefined;
+
+    const pinnedChats =
+      !archived && isFirstPage
+        ? await prisma.chat.findMany({
+            where: { userId, archivedAt: null, pinnedAt: { not: null } },
+            orderBy: [{ pinnedAt: "desc" }, { id: "desc" }],
+            select: { id: true, title: true },
+          })
+        : [];
+    const archivedCount = await prisma.chat.count({
+      where: { userId, archivedAt: { not: null } },
+    });
+
     const chats = await prisma.chat.findMany({
-      where: { userId, ...cursorFilter },
+      where: { userId, ...listFilter, ...cursorFilter },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       take: limit + 1,
       select: { id: true, title: true, updatedAt: true },
@@ -823,11 +844,112 @@ export const getChats = async (req, res, next) => {
         : null;
 
     return res.status(200).json({
-      chats: page.map(({ id, title }) => ({ id, title })),
+      chats: [
+        ...pinnedChats.map(({ id, title }) => ({ id, title, pinned: true })),
+        ...page.map(({ id, title }) => ({ id, title })),
+      ],
+      archivedCount,
       pagination: { hasMore, nextCursor, limit },
     });
   } catch (error) {
     logger.error("Error in getChats controller", error);
+    next(error);
+  }
+};
+
+// ── PATCH /api/chat/flags ─────────────────────────────────────────────────────
+// Pins/unpins or archives/restores a chat. Archiving also removes the pin.
+export const updateChatFlags = async (req: any, res: any, next: any) => {
+  const userId = req.user?.Id || req.user?.userId;
+  const { chatId, pinned, archived } = req.body;
+
+  try {
+    if (!userId) {
+      throw createHttpError.Unauthorized("Please sign in to organise chats");
+    }
+    if (!chatId || typeof chatId !== "string") {
+      throw createHttpError.BadRequest("Please provide chatId");
+    }
+    if (typeof pinned !== "boolean" && typeof archived !== "boolean") {
+      throw createHttpError.BadRequest("Please provide pinned or archived");
+    }
+
+    const chat = await prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { userId: true, updatedAt: true, archivedAt: true },
+    });
+    if (!chat || chat.userId !== userId) {
+      throw createHttpError.NotFound("Chat not found");
+    }
+    if (pinned === true && chat.archivedAt && archived !== false) {
+      throw createHttpError.BadRequest("Unarchive the chat before pinning it");
+    }
+
+    const data: {
+      updatedAt: Date;
+      pinnedAt?: Date | null;
+      archivedAt?: Date | null;
+    } = {
+      // Organising a chat is not activity, so keep its place in the list
+      updatedAt: chat.updatedAt,
+    };
+    if (typeof pinned === "boolean") data.pinnedAt = pinned ? new Date() : null;
+    if (typeof archived === "boolean") {
+      data.archivedAt = archived ? new Date() : null;
+      if (archived) data.pinnedAt = null;
+    }
+    await prisma.chat.update({ where: { id: chatId }, data });
+
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    logger.error("Error in updateChatFlags controller", error);
+    next(error);
+  }
+};
+
+// ── GET /api/chat/shares ──────────────────────────────────────────────────────
+// The signed-in user's shared links that have not expired.
+export const getMyShares = async (req: any, res: any, next: any) => {
+  const userId = req.user?.Id || req.user?.userId;
+
+  try {
+    if (!userId) {
+      throw createHttpError.Unauthorized("Please sign in to see shared links");
+    }
+    const shares = await prisma.sharedChat.findMany({
+      where: {
+        userId,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, title: true, createdAt: true, expiresAt: true },
+    });
+    return res.status(200).json({ success: true, shares });
+  } catch (error) {
+    logger.error("Error in getMyShares controller", error);
+    next(error);
+  }
+};
+
+// ── DELETE /api/chat/share/:shareId ───────────────────────────────────────────
+// Only the owner can revoke. Copies other people already forked are kept.
+export const revokeShare = async (req: any, res: any, next: any) => {
+  const userId = req.user?.Id || req.user?.userId;
+  const { shareId } = req.params;
+
+  try {
+    if (!userId) {
+      throw createHttpError.Unauthorized("Please sign in to revoke a link");
+    }
+    const { count } = await prisma.sharedChat.deleteMany({
+      where: { id: shareId, userId },
+    });
+    if (count === 0) {
+      throw createHttpError.NotFound("Shared link not found");
+    }
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    logger.error("Error in revokeShare controller", error);
     next(error);
   }
 };
