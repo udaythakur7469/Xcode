@@ -1,8 +1,9 @@
 "use client";
 
+import { rise, sendIn, pop, press } from "./animations";
+import { motion } from "framer-motion";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Loader2,
   Copy,
   RotateCcw,
   Pencil,
@@ -10,20 +11,24 @@ import {
   ThumbsUp,
   ThumbsDown,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   MessageNode,
   MessageFeedback,
+  AiModel,
   useChatStore,
 } from "@/features/chatStore";
 import { formatDate } from "@/services/dateService";
 import BranchNavigator from "./BranchNavigator";
+import { chatToast } from "./chatToast";
+import { MODEL_LABELS } from "./models";
 
 type ChatBubbleProps = {
   message: MessageNode;
   isActivePathGenerating: boolean;
   onRegenerate: (userMessageId: string) => void;
   onEditSave: (userMessageId: string, newText: string) => void;
+  onRetry: (messageId: string) => void;
+  isLast: boolean;
   chatId: string;
 };
 
@@ -32,6 +37,8 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({
   isActivePathGenerating,
   onRegenerate,
   onEditSave,
+  onRetry,
+  isLast,
   chatId,
 }) => {
   const isUser = message.role === "user";
@@ -43,19 +50,11 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({
   const setEditingState = useChatStore((s) => s.setEditingState);
   const setFeedback = useChatStore((s) => s.setFeedback);
 
-  // ── Hover / long press ────────────────────────────────────────────────────
-  const [isHovered, setIsHovered] = useState(false);
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const handleTouchStart = () => {
-    longPressTimer.current = setTimeout(() => setIsHovered(true), 500);
-  };
-  const handleTouchEnd = () => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-    }
-  };
+  // Entry animation only for messages created a moment ago
+  const [isFresh] = useState(() => {
+    const createdAt = Number(message.clientKey?.split("-").pop());
+    return Date.now() - createdAt < 1000;
+  });
 
   // ── Copy ──────────────────────────────────────────────────────────────────
   const [copied, setCopied] = useState(false);
@@ -83,14 +82,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({
   // Register editing state in the store so ChatContainerSidebar can guard
   // chat switches while an edit textarea is open.
   useEffect(() => {
-    if (isEditing) {
-      setEditingState({ chatId, messageId: message.id });
-    } else {
-      setEditingState(null);
-    }
-    return () => {
-      setEditingState(null);
-    };
+    // Only the bubble being edited may set or clear the shared edit state
+    if (!isEditing) return;
+    setEditingState({ chatId, messageId: message.id });
+    return () => setEditingState(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing]);
 
@@ -126,11 +121,11 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({
     const trimmed = editValue.trim();
 
     if (!trimmed) {
-      toast.error("Please write a message first");
+      chatToast.error("Please write a message first");
       return;
     }
     if (trimmed === message.text) {
-      toast.warning("Please edit the message before saving");
+      chatToast.error("Please edit the message before saving");
       return;
     }
 
@@ -159,212 +154,190 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({
     e.target.style.height = `${Math.min(e.target.scrollHeight, 240)}px`;
   };
 
-  // ── Regenerate ────────────────────────────────────────────────────────────
-  // No AlertDialog — branching creates a new node, nothing is deleted.
-  const handleRegenerateClick = () => {
-    onRegenerate(message.id);
-  };
-
   // ── Display flags ─────────────────────────────────────────────────────────
-  const showActionBar = !isSending && !isEditing && isHovered;
-  // Edit and Regenerate hidden while any generation is in progress on active path
+  // Edit, Retry and Regenerate hidden while the active path is generating
   const showDestructiveActions = !isActivePathGenerating;
-
-  const bubbleClasses = [
-    "px-3 py-2 rounded-xl border text-sm text-white leading-relaxed",
-    isEditing
-      ? "bg-zinc-800 border-zinc-600 w-full max-w-[80%]"
-      : isUser
-        ? "max-w-[70%] bg-gradient-to-br from-[var(--brand)] to-[var(--brand-dim)] border-transparent"
-        : "max-w-[70%] bg-[var(--brand-muted)] border-[var(--brand)]/25",
-    isSending ? "opacity-60 animate-pulse" : "",
-    isError && !isUser ? "bg-red-950 border-red-500/50" : "",
-    isAborted && !isUser ? "bg-yellow-950/60 border-yellow-600/40" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const failed = isUser && isError;
+  const copyIcon = copied ? (
+    <Check size={13} className="text-green-400" />
+  ) : (
+    <Copy size={13} />
+  );
+  const actionRow = `mt-1 flex min-h-[26px] flex-wrap items-center gap-1 text-[11px] text-zinc-400 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${
+    isLast ? "opacity-100" : "opacity-0"
+  }`;
+  const modelName = message.aiModel
+    ? (MODEL_LABELS[message.aiModel as AiModel] ?? message.aiModel)
+    : null;
 
   return (
-    <>
-      {/* Outer wrapper — hover zone covers bubble + navigator + action bar */}
-      <div
-        data-message-id={message.id}
-        className={`flex flex-col mb-4 ${isUser ? "items-end" : "items-start"}`}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        onTouchStart={isUser ? handleTouchStart : undefined}
-        onTouchEnd={isUser ? handleTouchEnd : undefined}
-      >
-        {/* ── Bubble ──────────────────────────────────────────────────────── */}
-        <div data-message-bubble className={bubbleClasses}>
+    <motion.div
+      {...(isUser ? sendIn : rise)}
+      initial={isFresh ? (isUser ? sendIn : rise).initial : false}
+      data-message-id={message.id}
+      className={`group mb-5 flex flex-col ${isUser ? "items-end" : "items-start"}`}
+    >
+      {isEditing ? (
+        <motion.div
+          {...pop}
+          className="w-full rounded-2xl border border-[var(--brand)] bg-[#2b2b2e] px-4 pb-3 pt-3.5"
+        >
+          <textarea
+            ref={editTextareaRef}
+            value={editValue}
+            onChange={handleEditTextareaChange}
+            onKeyDown={handleEditKeyDown}
+            aria-label="Edit your message"
+            placeholder="Edit your message…"
+            className="mb-2.5 block min-h-[80px] w-full resize-y border-0 bg-transparent px-2.5 py-2 text-sm leading-[1.7] text-white outline-none"
+          />
+          <div className="flex justify-end gap-1">
+            <button
+              onClick={exitEditMode}
+              className="rounded-md px-3.5 py-[5px] text-sm text-white hover:bg-white/10"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleEditSaveClick}
+              disabled={!editValue.trim() || editValue.trim() === message.text}
+              className="rounded-md bg-[var(--brand-dim)] px-3.5 py-[5px] text-sm text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Save
+            </button>
+          </div>
+        </motion.div>
+      ) : isUser ? (
+        <div
+          data-message-bubble
+          className="max-w-[75%] whitespace-pre-wrap break-words rounded-[16px_16px_4px_16px] bg-gradient-to-br from-[var(--brand)] to-[var(--brand-dim)] px-4 py-2.5 text-sm text-white shadow-[0_4px_14px_rgba(22,163,74,0.2)]"
+        >
+          {message.text}
+        </div>
+      ) : (
+        <div
+          data-message-bubble
+          className="w-full rounded-lg text-sm leading-relaxed text-white"
+        >
           {isThinking ? (
-            /* Thinking state — Stop button removed from bubble, lives in ChatInput */
-            <div className="flex items-center gap-2 py-0.5 text-zinc-300">
-              <Loader2 size={14} className="animate-spin" />
-              <span className="text-xs">Thinking…</span>
-            </div>
-          ) : isEditing ? (
-            /* Edit mode */
-            <div className="flex flex-col gap-2">
-              <textarea
-                ref={editTextareaRef}
-                value={editValue}
-                onChange={handleEditTextareaChange}
-                onKeyDown={handleEditKeyDown}
-                rows={3}
-                className="
-                  w-full resize-none
-                  bg-zinc-700 text-white text-sm
-                  rounded-lg border border-zinc-500
-                  px-3 py-2 outline-none
-                  focus:ring-1 focus:ring-[var(--brand)] focus:border-[var(--brand)]
-                  leading-relaxed placeholder-zinc-400 min-h-[72px]
-                "
-                placeholder="Edit your message…"
-              />
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  onClick={exitEditMode}
-                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-500 text-zinc-300 hover:bg-zinc-600 hover:text-white transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleEditSaveClick}
-                  disabled={
-                    !editValue.trim() || editValue.trim() === message.text
-                  }
-                  className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--brand)] text-white hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  Save
-                </button>
-              </div>
-            </div>
+            <span aria-label="Generating">
+              {[0, 0.15, 0.3].map((delay) => (
+                <motion.i
+                  key={delay}
+                  className="mx-0.5 inline-block h-[7px] w-[7px] rounded-full bg-[var(--brand)]"
+                  animate={{ opacity: [1, 0.25, 1] }}
+                  transition={{ duration: 1, repeat: Infinity, delay }}
+                />
+              ))}
+            </span>
+          ) : isAborted ? (
+            <motion.p {...rise} className="text-xs italic text-zinc-400">
+              Generation stopped
+            </motion.p>
+          ) : isError ? (
+            <motion.p {...rise} className="text-xs text-red-400">
+              {message.text || "Failed to generate response"}
+            </motion.p>
           ) : (
-            /* Normal message */
-            <>
-              <div className="whitespace-pre-wrap break-words">
-                {message.text}
-              </div>
-              {message.status === "sent" && (
-                <div className="mt-1 text-[11px] text-white text-right">
-                  {formatDate(message.updatedAt)}
-                </div>
-              )}
-              {isError && !isUser && (
-                <div className="mt-1 text-[11px] font-semibold text-red-400">
-                  Failed to generate response
-                </div>
-              )}
-              {isAborted && !isUser && (
-                <div className="mt-1 text-[11px] font-semibold text-yellow-500">
-                  Generation stopped
-                </div>
-              )}
-            </>
+            <motion.div
+              key={message.status}
+              {...rise}
+              initial={isFresh ? rise.initial : false}
+              className="whitespace-pre-wrap break-words"
+            >
+              {message.text}
+            </motion.div>
           )}
         </div>
+      )}
 
-        {/* ── Branch navigator — below bubble, above action bar ────────────── */}
-        {!isEditing && <BranchNavigator message={message} />}
-
-        {/* ── Action bar ──────────────────────────────────────────────────── */}
-        <div
-          className={`flex items-center gap-0.5 mt-1 h-5 transition-opacity duration-150 ${
-            showActionBar ? "opacity-100" : "opacity-0 pointer-events-none"
-          }`}
-        >
+      {!isEditing && !isThinking && !isSending && (
+        <div className={actionRow}>
+          <BranchNavigator message={message} />
           {isUser ? (
-            /* User bubble: Copy, Edit, Regenerate */
             <>
               <ActionButton
                 onClick={handleCopy}
                 title="Copy message"
                 label={copied ? "Copied!" : "Copy"}
-                icon={
-                  copied ? (
-                    <Check size={13} className="text-green-400" />
-                  ) : (
-                    <Copy size={13} />
-                  )
-                }
+                icon={copyIcon}
               />
-              {showDestructiveActions && (
+              {showDestructiveActions && !failed && (
+                <ActionButton
+                  onClick={enterEditMode}
+                  title="Edit message"
+                  label="Edit"
+                  icon={<Pencil size={13} />}
+                />
+              )}
+              {showDestructiveActions && failed && (
+                <ActionButton
+                  onClick={() => onRetry(message.id)}
+                  title="Retry sending"
+                  label="Retry"
+                  icon={<RotateCcw size={13} />}
+                />
+              )}
+            </>
+          ) : (
+            <>
+              {!isAborted && !isError && (
                 <>
                   <ActionButton
-                    onClick={enterEditMode}
-                    title="Edit message"
-                    label="Edit"
-                    icon={<Pencil size={13} />}
+                    onClick={handleCopy}
+                    title="Copy message"
+                    label={copied ? "Copied!" : "Copy"}
+                    icon={copyIcon}
                   />
                   <ActionButton
-                    onClick={handleRegenerateClick}
-                    title="Regenerate response"
-                    label="Regenerate"
-                    icon={<RotateCcw size={13} />}
+                    onClick={() => handleFeedback("LIKE")}
+                    title="Like response"
+                    icon={
+                      <ThumbsUp
+                        size={13}
+                        className={
+                          message.feedback === "LIKE"
+                            ? "fill-green-400 text-green-400"
+                            : ""
+                        }
+                      />
+                    }
+                    active={message.feedback === "LIKE"}
+                  />
+                  <ActionButton
+                    onClick={() => handleFeedback("DISLIKE")}
+                    title="Dislike response"
+                    icon={
+                      <ThumbsDown
+                        size={13}
+                        className={
+                          message.feedback === "DISLIKE"
+                            ? "fill-red-400 text-red-400"
+                            : ""
+                        }
+                      />
+                    }
+                    active={message.feedback === "DISLIKE"}
                   />
                 </>
               )}
-            </>
-          ) : (
-            /* AI bubble: Copy, Like, Dislike */
-            <>
-              <ActionButton
-                onClick={handleCopy}
-                title="Copy message"
-                label={copied ? "Copied!" : "Copy"}
-                icon={
-                  copied ? (
-                    <Check size={13} className="text-green-400" />
-                  ) : (
-                    <Copy size={13} />
-                  )
-                }
-              />
-              <ActionButton
-                onClick={() => handleFeedback("LIKE")}
-                title="Like response"
-                label="Like"
-                icon={
-                  <ThumbsUp
-                    size={13}
-                    className={
-                      message.feedback === "LIKE"
-                        ? "text-green-400 fill-green-400"
-                        : ""
-                    }
-                  />
-                }
-                active={message.feedback === "LIKE"}
-              />
-              <ActionButton
-                onClick={() => handleFeedback("DISLIKE")}
-                title="Dislike response"
-                label="Dislike"
-                icon={
-                  <ThumbsDown
-                    size={13}
-                    className={
-                      message.feedback === "DISLIKE"
-                        ? "text-red-400 fill-red-400"
-                        : ""
-                    }
-                  />
-                }
-                active={message.feedback === "DISLIKE"}
-              />
+              {showDestructiveActions && message.parentId && (
+                <ActionButton
+                  onClick={() => onRegenerate(message.parentId as string)}
+                  title="Regenerate response"
+                  label="Regenerate"
+                  icon={<RotateCcw size={13} />}
+                />
+              )}
+              {modelName && <span className="ml-1">{modelName}</span>}
             </>
           )}
         </div>
-      </div>
-
-      <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(2px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-      `}</style>
-    </>
+      )}
+      {failed && (
+        <p className="text-xs italic text-red-400">Failed to send message</p>
+      )}
+    </motion.div>
   );
 };
 
@@ -373,7 +346,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({
 type ActionButtonProps = {
   onClick: () => void;
   title: string;
-  label: string;
+  label?: string;
   icon: React.ReactNode;
   active?: boolean;
 };
@@ -385,22 +358,19 @@ const ActionButton: React.FC<ActionButtonProps> = ({
   icon,
   active = false,
 }) => (
-  <button
+  <motion.button
+    whileTap={press}
+    type="button"
     onClick={onClick}
     title={title}
-    className={`
-      flex items-center gap-1.5 px-2 py-1 rounded-md
-      text-[11px] font-medium transition-colors
-      ${
-        active
-          ? "text-zinc-200 bg-zinc-700"
-          : "text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-      }
-    `}
+    aria-label={title}
+    className={`flex items-center gap-1.5 rounded-md px-[7px] py-1 font-medium transition-colors hover:bg-[#2b2b2e] hover:text-zinc-200 ${
+      active ? "bg-[#2b2b2e] text-zinc-200" : ""
+    }`}
   >
     {icon}
     {label}
-  </button>
+  </motion.button>
 );
 
 export default ChatBubble;
