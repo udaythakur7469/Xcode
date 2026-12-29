@@ -1,4 +1,4 @@
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@/components/helperComponents/aiChatDialog/motionPrimitives";
 
 export function ChatSidebarSkeleton() {
   return (
