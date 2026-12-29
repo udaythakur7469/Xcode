@@ -1,5 +1,9 @@
 "use client";
 
+import { chatToast } from "./chatToast";
+import { useChatStore } from "@/features/chatStore";
+import { rise } from "./animations";
+import { motion } from "framer-motion";
 import React, { useLayoutEffect, useRef } from "react";
 import { LogIn, MessageSquare, UserPlus, Link as LinkIcon } from "lucide-react";
 import ChatMessageList from "./ChatMessageList";
@@ -9,7 +13,7 @@ import { SharedChatData, SnapshotMessage } from "../ChatContainer";
 
 // ── ReadOnlyBubble ─────────────────────────────────────────────────────────────
 // Renders a single snapshot message with the same visual language as ChatBubble
-// (blue user, zinc assistant, amber aborted) but with zero store access and no
+// (green user bubble, full-width Markdown reply) but with zero store access and no
 // action bar (copy / edit / regenerate / feedback).
 //
 // Why not reuse ChatBubble directly:
@@ -23,38 +27,31 @@ const ReadOnlyBubble: React.FC<{ msg: SnapshotMessage }> = ({ msg }) => {
   const isAborted = msg.status === "aborted";
 
   return (
-    <div
-      className={`flex flex-col mb-3 ${isUser ? "items-end" : "items-start"}`}
+    <motion.div
+      {...rise}
+      className={`mb-5 flex flex-col ${isUser ? "items-end" : "items-start"}`}
     >
-      <div
-        className={[
-          "px-3 py-2 rounded-xl border text-sm leading-relaxed max-w-[70%]",
-          isUser
-            ? "bg-blue-600 text-white border-blue-500"
-            : isAborted
-              ? "bg-yellow-950/60 text-zinc-200 border-yellow-600/40"
-              : "bg-zinc-800 text-zinc-100 border-zinc-700",
-        ].join(" ")}
-      >
-        <div className="whitespace-pre-wrap break-words">{msg.text}</div>
-        {isAborted && !isUser && (
-          <div className="mt-1 text-[11px] font-semibold text-yellow-500">
-            Generation stopped
-          </div>
-        )}
-        <div
-          className={`mt-1 text-[10px] text-right ${
-            isUser ? "text-blue-200" : "text-zinc-500"
-          }`}
-        >
-          {new Date(msg.createdAt).toLocaleDateString(undefined, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          })}
+      {isUser ? (
+        <div className="max-w-[75%] whitespace-pre-wrap break-words rounded-[16px_16px_4px_16px] bg-gradient-to-br from-[var(--brand)] to-[var(--brand-dim)] px-4 py-2.5 text-sm text-white">
+          {msg.text}
         </div>
+      ) : (
+        <div className="w-full text-sm leading-relaxed text-white">
+          {isAborted ? (
+            <p className="text-xs italic text-zinc-400">Generation stopped</p>
+          ) : (
+            <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+          )}
+        </div>
+      )}
+      <div className="mt-1 text-[11px] text-zinc-400">
+        {new Date(msg.createdAt).toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })}
       </div>
-    </div>
+    </motion.div>
   );
 };
 
@@ -97,12 +94,14 @@ const SharedMessageList: React.FC<{
   return (
     <div
       ref={containerRef}
-      className="h-full overflow-y-auto px-3 py-2"
+      className="h-full overflow-y-auto px-6 pb-2 pt-6"
       style={{ scrollbarWidth: "thin", scrollbarColor: "#52525b transparent" }}
     >
-      {data.messages.map((msg) => (
-        <ReadOnlyBubble key={msg.id} msg={msg} />
-      ))}
+      <div className="mx-auto max-w-[760px]">
+        {data.messages.map((msg) => (
+          <ReadOnlyBubble key={msg.id} msg={msg} />
+        ))}
+      </div>
     </div>
   );
 };
@@ -123,7 +122,7 @@ type ChatWindowProps = {
   //   • SharedMessageList renders instead of ChatMessageList
   //   • ChatInput is hidden
   //   • The guest sign-in state is bypassed (CTA is in the sticky footer)
-  //   • pb-[60px] padding prevents messages being obscured by the footer
+  //   • pb-[96px] padding prevents messages being obscured by the footer
   isSharedMode?: boolean;
   sharedChatData?: SharedChatData | null;
   isLoadingSharedChat?: boolean;
@@ -146,6 +145,19 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
   sharedChatError = null,
   onStartOwnChat,
 }) => {
+  const activeId = useChatStore((s) => s.activeChatId);
+  const isArchived = useChatStore((s) =>
+    activeId ? s.archivedById[activeId] === true : false,
+  );
+  const unarchive = () => {
+    if (!activeId) return;
+    useChatStore
+      .getState()
+      .setChatArchived(activeId, false)
+      .then(() => chatToast.success("Chat restored"))
+      .catch((error: Error) => chatToast.error(error.message));
+  };
+
   // ── Presentation mode ──────────────────────────────────────────────────────
   // Checked BEFORE the guest state so unauthenticated users still see the
   // shared messages (their CTA is in the sticky footer, not here).
@@ -184,7 +196,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
 
     return (
       <div className="h-full w-full flex flex-col">
-        <div className="flex-1 overflow-hidden pb-[60px]">
+        <div className="flex-1 overflow-hidden pb-[96px]">
           <SharedMessageList
             data={sharedChatData}
             isLoading={isLoadingSharedChat}
@@ -263,11 +275,31 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
         />
       </div>
 
-      <ChatInput
-        onSend={onSend}
-        disabled={isSendingMessage}
-        activeChatId={activeChatId}
-      />
+      {isArchived ? (
+        <div className="mx-6 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-700 bg-[#2b2b2e] px-[18px] py-3.5">
+          <div>
+            <p className="text-sm font-semibold text-white">
+              This chat is archived
+            </p>
+            <p className="text-sm text-zinc-400">
+              Unarchive it to continue chatting
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={unarchive}
+            className="rounded-[10px] bg-[var(--brand-dim)] px-3.5 py-[7px] text-sm font-medium text-white hover:brightness-110"
+          >
+            Unarchive
+          </button>
+        </div>
+      ) : (
+        <ChatInput
+          onSend={onSend}
+          disabled={isSendingMessage}
+          activeChatId={activeChatId}
+        />
+      )}
     </div>
   );
 };
